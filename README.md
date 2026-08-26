@@ -100,6 +100,18 @@ pharos qs@6.13.0 --no-registry
 - `--fixed <VERSION_OR_RANGE>` - Verify remediation against a minimum fixed version or complete safe range
 - `--no-registry` - Skip registry lookups and print dependency chains only
 
+## Agent Skill
+
+Pharos ships an [Agent Skill](https://agentskills.io) that teaches AI coding agents the full remediation workflow around the CLI — package manager detection, chain tracing, choosing between a parent upgrade and a forced `resolutions`/`overrides` entry, and verifying the fix.
+
+```bash
+npx skills add vaskort/pharos
+```
+
+Works with Claude Code, GitHub Copilot, Cursor, Gemini CLI, OpenCode, and other agents supporting the open Agent Skills format.
+
+The skill is scanner agnostic — bring findings from Dependabot, Snyk, `npm audit`, `yarn audit`, or any CVE advisory. Source lives in [`skills/fixing-vulnerable-dependencies/`](skills/fixing-vulnerable-dependencies/SKILL.md).
+
 ## Supported Lockfiles
 
 - `yarn.lock`
