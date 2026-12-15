@@ -90,6 +90,9 @@ pharos qs@6.13.0 --fixed ">=6.14.0 <7"
 
 # Trace chains without contacting the npm registry
 pharos qs@6.13.0 --no-registry
+
+# Find every known vulnerability in the lockfiles and trace each one
+pharos audit --recursive
 ```
 
 ### Options
@@ -99,6 +102,31 @@ pharos qs@6.13.0 --no-registry
 - `--json` - Print machine-readable JSON instead of human-readable text
 - `--fixed <VERSION_OR_RANGE>` - Verify remediation against a minimum fixed version or complete safe range
 - `--no-registry` - Skip registry lookups and print dependency chains only
+
+### Audit
+
+`pharos audit` needs no package argument. It reads every lockfile, asks [OSV.dev](https://osv.dev) (which includes the GitHub Advisory Database used by `npm audit` and Dependabot) which installed versions are vulnerable, then traces each hit and recommends the smallest upgrade that pulls in a fixed release. When a package has several advisories, the safe range covers all of them.
+
+```bash
+pharos audit --path ./my-app
+pharos audit --json                       # machine-readable findings
+pharos audit --exclude-scope @mycompany   # keep private package names private
+```
+
+It accepts `--path`, `--recursive`, `--json` and `--no-registry`, plus:
+
+- `--exclude-scope <SCOPE>` - Do not send packages from this npm scope to OSV.dev (repeatable)
+
+**Privacy:** audit sends package names and versions to `api.osv.dev`; it never sends file paths, repository names or file contents. Packages from `file:`, `link:`, `workspace:`, git and tarball sources are skipped automatically. Use `--exclude-scope` for private registry packages.
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | Success; for `audit`, no known vulnerabilities |
+| `1` | Invalid input, OSV.dev unreachable, or (for `audit`) a lockfile could not be parsed |
+| `2` | Usage error or no lockfiles found |
+| `3` | `audit` found at least one vulnerable package |
 
 ## Agent Skill
 
@@ -219,6 +247,7 @@ When a sibling `package.json` exists, `owner` identifies the top-level declarati
 - npm `package-lock.json` v1 parsing is not supported yet
 - Package ownership is inferred from a `package.json` in the same directory as the lockfile; workspace ownership is not resolved yet
 - Fix suggestions rely on the public npm registry; private packages in the chain may not have upgrade recommendations
+- `audit` relies on OSV.dev being reachable and only reports publicly known advisories
 - Candidate upgrades are suggestions based on package metadata; review and test the resulting dependency changes in your project
 - `semver_verified` proves range containment, not application compatibility or a successful install
 

@@ -1,0 +1,263 @@
+use node_semver::Version;
+use reqwest::blocking::Client;
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::{BTreeSet, HashMap};
+use std::time::Duration;
+
+/// OSV documents a batch limit of roughly 1000 queries per request.
+const MAX_BATCH_SIZE: usize = 1000;
+
+#[derive(Deserialize)]
+struct BatchResponse {
+    results: Vec<BatchResult>,
+}
+
+#[derive(Deserialize)]
+struct BatchResult {
+    #[serde(default)]
+    vulns: Vec<VulnRef>,
+}
+
+#[derive(Deserialize)]
+struct VulnRef {
+    id: String,
+}
+
+/// Parses an OSV `querybatch` response into one list of vulnerability IDs per query,
+/// in the same order as the queries were sent.
+pub fn parse_batch_response(json: &str) -> Result<Vec<Vec<String>>, String> {
+    let response: BatchResponse =
+        serde_json::from_str(json).map_err(|err| format!("invalid OSV batch response: {}", err))?;
+    Ok(response
+        .results
+        .into_iter()
+        .map(|result| result.vulns.into_iter().map(|vuln| vuln.id).collect())
+        .collect())
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Vulnerability {
+    pub id: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    database_specific: Option<DatabaseSpecific>,
+    #[serde(default)]
+    affected: Vec<Affected>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct DatabaseSpecific {
+    #[serde(default)]
+    severity: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Affected {
+    package: AffectedPackage,
+    #[serde(default)]
+    ranges: Vec<AffectedRange>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct AffectedPackage {
+    ecosystem: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct AffectedRange {
+    #[serde(rename = "type")]
+    range_type: String,
+    #[serde(default)]
+    events: Vec<RangeEvent>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct RangeEvent {
+    introduced: Option<String>,
+    fixed: Option<String>,
+}
+
+impl Vulnerability {
+    /// Severity label from the source database (e.g. GHSA's `CRITICAL`), if any.
+    pub fn severity(&self) -> Option<&str> {
+        self.database_specific
+            .as_ref()
+            .and_then(|specific| specific.severity.as_deref())
+    }
+
+    /// Returns the first fixed version of the range that contains `installed`,
+    /// or `None` when the version is not affected or no fix is published.
+    pub fn fixed_version_for(&self, package: &str, installed: &str) -> Option<String> {
+        let installed = Version::parse(installed).ok()?;
+
+        self.affected
+            .iter()
+            .filter(|affected| {
+                affected.package.ecosystem == "npm" && affected.package.name == package
+            })
+            .flat_map(|affected| &affected.ranges)
+            .filter(|range| matches!(range.range_type.as_str(), "SEMVER" | "ECOSYSTEM"))
+            .find_map(|range| fixed_in_range(&range.events, &installed))
+    }
+}
+
+/// Walks `introduced`/`fixed` event pairs and returns the fix for the interval
+/// containing `installed`.
+fn fixed_in_range(events: &[RangeEvent], installed: &Version) -> Option<String> {
+    let mut introduced: Option<Version> = None;
+
+    for event in events {
+        if let Some(version) = &event.introduced {
+            introduced = match version.as_str() {
+                "0" => Version::parse("0.0.0").ok(),
+                version => Version::parse(version).ok(),
+            };
+        }
+        if let (Some(start), Some(fixed)) = (&introduced, &event.fixed) {
+            let fixed_version = Version::parse(fixed).ok()?;
+            if installed >= start && installed < &fixed_version {
+                return Some(fixed.clone());
+            }
+            introduced = None;
+        }
+    }
+
+    None
+}
+
+pub fn parse_vulnerability(json: &str) -> Result<Vulnerability, String> {
+    serde_json::from_str(json).map_err(|err| format!("invalid OSV vulnerability: {}", err))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackageVersion {
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Finding {
+    pub package: PackageVersion,
+    pub vulnerability: Vulnerability,
+    pub fixed: Option<String>,
+}
+
+pub trait OsvFetcher {
+    fn query_batch(&self, packages: &[PackageVersion]) -> Result<Vec<Vec<String>>, String>;
+    fn fetch_vulnerability(&self, id: &str) -> Result<Vulnerability, String>;
+}
+
+/// Looks up every unique package version and returns one finding per
+/// (package version, vulnerability) pair, sorted by package then vulnerability ID.
+pub fn find_vulnerabilities_with<F: OsvFetcher>(
+    fetcher: &F,
+    packages: &[PackageVersion],
+) -> Result<Vec<Finding>, String> {
+    let unique: Vec<PackageVersion> = packages
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    let mut matches: Vec<(PackageVersion, String)> = Vec::new();
+    for chunk in unique.chunks(MAX_BATCH_SIZE) {
+        let results = fetcher.query_batch(chunk)?;
+        if results.len() != chunk.len() {
+            return Err(format!(
+                "OSV returned {} results for {} queries",
+                results.len(),
+                chunk.len()
+            ));
+        }
+        for (package, ids) in chunk.iter().zip(results) {
+            matches.extend(ids.into_iter().map(|id| (package.clone(), id)));
+        }
+    }
+
+    let mut vulnerabilities: HashMap<String, Vulnerability> = HashMap::new();
+    let mut findings = Vec::new();
+    for (package, id) in matches {
+        let vulnerability = match vulnerabilities.get(&id) {
+            Some(vulnerability) => vulnerability.clone(),
+            None => {
+                let vulnerability = fetcher.fetch_vulnerability(&id)?;
+                vulnerabilities.insert(id, vulnerability.clone());
+                vulnerability
+            }
+        };
+        let fixed = vulnerability.fixed_version_for(&package.name, &package.version);
+        findings.push(Finding {
+            package,
+            vulnerability,
+            fixed,
+        });
+    }
+
+    findings
+        .sort_by(|a, b| (&a.package, &a.vulnerability.id).cmp(&(&b.package, &b.vulnerability.id)));
+    Ok(findings)
+}
+
+pub struct OsvClient {
+    client: Client,
+    base_url: String,
+}
+
+impl OsvClient {
+    pub fn new() -> Result<Self, String> {
+        let client = Client::builder()
+            .user_agent(format!("pharos-cli/{}", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|err| format!("failed to create OSV client: {}", err))?;
+        let base_url = std::env::var("PHAROS_OSV_URL")
+            .unwrap_or_else(|_| "https://api.osv.dev".to_string())
+            .trim_end_matches('/')
+            .to_string();
+        Ok(Self { client, base_url })
+    }
+
+    fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<String, String> {
+        request
+            .send()
+            .map_err(|err| format!("OSV request failed: {}", err))?
+            .error_for_status()
+            .map_err(|err| format!("OSV returned an error: {}", err))?
+            .text()
+            .map_err(|err| format!("failed to read OSV response: {}", err))
+    }
+}
+
+impl OsvFetcher for OsvClient {
+    fn query_batch(&self, packages: &[PackageVersion]) -> Result<Vec<Vec<String>>, String> {
+        let queries: Vec<_> = packages
+            .iter()
+            .map(|package| {
+                json!({
+                    "package": { "name": package.name, "ecosystem": "npm" },
+                    "version": package.version,
+                })
+            })
+            .collect();
+        let url = format!("{}/v1/querybatch", self.base_url);
+        let body = self.send(self.client.post(url).json(&json!({ "queries": queries })))?;
+        parse_batch_response(&body)
+    }
+
+    fn fetch_vulnerability(&self, id: &str) -> Result<Vulnerability, String> {
+        let url = format!("{}/v1/vulns/{}", self.base_url, id);
+        let body = self.send(self.client.get(url))?;
+        parse_vulnerability(&body)
+    }
+}
+
+#[cfg(test)]
+#[path = "osv_tests.rs"]
+mod tests;

@@ -11,6 +11,8 @@ A Rust CLI that traces vulnerable JavaScript dependencies and suggests upgrade p
 - `src/manifest.rs` - `package.json` dependency ownership parsing
 - `src/search.rs` - Dependency existence checks and chain traversal
 - `src/registry.rs` - npm registry fetching and parent package version cache
+- `src/osv.rs` - OSV.dev client (`querybatch` + `vulns/{id}`), vulnerability parsing and fixed-version selection behind the `OsvFetcher` trait
+- `src/audit.rs` - Chooses which lockfile packages to send to OSV and groups findings per package version
 - `src/utils.rs` - Shared helper utilities (e.g. semver range cleaning)
 - `src/*_tests.rs` - Module-focused unit tests
 - `tests/cli.rs` - CLI integration tests that run the compiled `pharos` binary
@@ -77,9 +79,20 @@ Uses `ignore::WalkBuilder` to walk project paths:
 - `--json` prints machine-readable output for CI usage and downstream tooling
 - Workspace ownership is not resolved yet; ownership is currently limited to the sibling `package.json`
 
+### Audit
+
+- `pharos audit` collects registry packages from every lockfile graph (`collect_audit_packages()`), skipping `--exclude-scope` scopes, local/git/workspace sources and non-semver versions
+- `find_vulnerabilities_with()` dedupes packages, batches OSV queries (≤1000) and fetches each advisory once
+- `fixed_version_for()` picks the `fixed` event of the range containing the installed version (not the first fix in the record)
+- `group_findings()` merges advisories per package version; the safe range is the highest fix, or none if any advisory is unfixed
+- Each group reuses `analyze_lockfile()`, so chains, ownership and remediation match single-package mode
+- `PHAROS_OSV_URL` overrides the OSV endpoint (used by CLI tests' fake server)
+- Exit codes: `0` clean, `1` errors (incl. unparsed lockfile in audit), `2` usage/no lockfiles, `3` vulnerabilities found
+
 ### CLI Arguments
 
-- `package` (required) - in `name@version` format (exact version expected)
+- `audit` subcommand - find vulnerabilities via OSV.dev instead of taking a package; adds repeatable `--exclude-scope <SCOPE>`
+- `package` (required unless `audit` is used) - in `name@version` format (exact version expected)
 - `--path` / `-p` (optional, default: `.`) - project path to scan
 - `--recursive` / `-r` (optional, default: `false`) - recurse into subdirectories
 - `--json` (optional, default: `false`) - print machine-readable JSON instead of human-readable text
@@ -104,6 +117,8 @@ Uses `ignore::WalkBuilder` to walk project paths:
 ✅ Internal lockfile entry model for multi-lockfile support  
 ✅ JSON output mode for CI usage and downstream tooling
 ✅ Determine direct vs transitive dependency ownership from `package.json` metadata
+✅ `pharos audit`: discover vulnerable packages via OSV.dev and trace each one
+⏳ GitHub Action / PR comments built on `pharos audit`
 ⏳ Support npm `package-lock.json` v1 parsing  
 ⏳ Improve remediation output with proposed new requested ranges when recommending parent upgrades
 

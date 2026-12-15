@@ -1,10 +1,13 @@
+mod audit;
 mod lockfile;
 mod manifest;
+mod osv;
 mod registry;
 mod remediation;
 mod search;
 
-use clap::{Parser, error::ErrorKind};
+use audit::{PackageFindings, collect_audit_packages, group_findings};
+use clap::{Args, Parser, Subcommand, error::ErrorKind};
 use colored::Colorize;
 use lockfile::{find_lockfiles, parse_dependency_entries, parse_lockfile};
 use manifest::{ManifestDependency, read_package_json_dependencies};
@@ -18,8 +21,12 @@ use std::path::Path;
 
 use crate::{
     lockfile::LockFileType,
+    osv::{OsvClient, find_vulnerabilities_with},
     registry::{RegistryCache, find_parent_versions},
 };
+
+/// Exit code used when the analyzed package or any vulnerability is found by `audit`.
+const EXIT_VULNERABILITIES_FOUND: i32 = 3;
 
 #[derive(Parser)]
 #[command(
@@ -28,13 +35,47 @@ use crate::{
     author,
     version,
     about,
-    after_help = "Examples:\n  pharos-cli qs@6.13.0 --path .\n  pharos-cli qs@6.13.0 --recursive --json"
+    after_help = "Examples:\n  pharos-cli qs@6.13.0 --path .\n  pharos-cli qs@6.13.0 --recursive --json\n  pharos-cli audit --recursive",
+    subcommand_negates_reqs = true,
+    args_conflicts_with_subcommands = true
 )]
 struct Cli {
-    /// Package to search for in the format name@version (e.g. qs@6.13.0)
-    #[arg(value_name = "PACKAGE@VERSION")]
-    package: String,
+    #[command(subcommand)]
+    command: Option<Command>,
 
+    /// Package to search for in the format name@version (e.g. qs@6.13.0)
+    #[arg(value_name = "PACKAGE@VERSION", required = true)]
+    package: Option<String>,
+
+    #[command(flatten)]
+    scan: ScanArgs,
+
+    /// Minimum fixed version or complete safe semver range
+    #[arg(long, value_name = "VERSION_OR_RANGE")]
+    fixed: Option<String>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Find known vulnerabilities in lockfiles via OSV.dev and trace each one.
+    ///
+    /// Sends package names and versions (never paths or file contents) to api.osv.dev.
+    /// Use --exclude-scope for private packages.
+    Audit(AuditArgs),
+}
+
+#[derive(Args)]
+struct AuditArgs {
+    #[command(flatten)]
+    scan: ScanArgs,
+
+    /// Do not send packages from this npm scope to OSV.dev (repeatable, e.g. @mycompany)
+    #[arg(long = "exclude-scope", value_name = "SCOPE")]
+    exclude_scopes: Vec<String>,
+}
+
+#[derive(Args)]
+struct ScanArgs {
     /// Path to the project root
     #[arg(short, long, default_value = ".")]
     path: String,
@@ -46,10 +87,6 @@ struct Cli {
     /// Print machine-readable JSON output
     #[arg(long)]
     json: bool,
-
-    /// Minimum fixed version or complete safe semver range
-    #[arg(long, value_name = "VERSION_OR_RANGE")]
-    fixed: Option<String>,
 
     /// Skip npm registry lookups and print dependency chains only
     #[arg(long)]
@@ -74,6 +111,33 @@ struct Report {
     schema_version: u8,
     package: ReportPackage,
     lockfiles: Vec<LockfileReport>,
+}
+
+#[derive(Debug, Serialize)]
+struct AuditReport {
+    schema_version: u8,
+    source: &'static str,
+    findings: Vec<AuditFinding>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    lockfile_errors: Vec<LockfileReport>,
+}
+
+#[derive(Debug, Serialize)]
+struct AuditFinding {
+    package: ReportPackage,
+    vulnerabilities: Vec<VulnerabilityReport>,
+    lockfiles: Vec<LockfileReport>,
+}
+
+#[derive(Debug, Serialize)]
+struct VulnerabilityReport {
+    id: String,
+    aliases: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    severity: Option<String>,
+    fixed: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -530,6 +594,196 @@ fn print_lockfile_report(report: &LockfileReport, package_name: &str, package_ve
     }
 }
 
+/// Runs `pharos audit`: finds vulnerable packages via OSV.dev, then traces each one
+/// with the same analysis as the single-package mode. Never returns.
+fn run_audit(args: &AuditArgs) -> ! {
+    let scan = &args.scan;
+    let lockfiles = find_lockfiles(&scan.path, scan.recursive);
+    if lockfiles.is_empty() {
+        eprintln!("No lockfiles found in {}", scan.path);
+        std::process::exit(2);
+    }
+
+    let mut packages = Vec::new();
+    let mut lockfile_errors = Vec::new();
+    for (lockfile_type, path) in &lockfiles {
+        let graph = parse_lockfile(path)
+            .and_then(|content| parse_dependency_entries(lockfile_type, &content));
+        match graph {
+            Ok(graph) => packages.extend(collect_audit_packages(&graph, &args.exclude_scopes)),
+            Err(err) => lockfile_errors.push(LockfileReport {
+                path: path.display().to_string(),
+                lockfile_type: lockfile_type_name(lockfile_type),
+                status: LockfileStatus::Error,
+                chains: Vec::new(),
+                error: Some(format!(
+                    "Failed to parse {}: {}",
+                    lockfile_type.file_name(),
+                    err
+                )),
+            }),
+        }
+    }
+
+    let findings =
+        OsvClient::new().and_then(|client| find_vulnerabilities_with(&client, &packages));
+    let groups = match findings {
+        Ok(findings) => group_findings(findings),
+        Err(err) => {
+            eprintln!("Failed to query OSV.dev: {}", err);
+            std::process::exit(1);
+        }
+    };
+
+    if !scan.json {
+        for report in &lockfile_errors {
+            print_lockfile_report(report, "", "");
+        }
+        if groups.is_empty() && lockfile_errors.is_empty() {
+            println!(
+                "{}",
+                format!(
+                    "✓ No known vulnerabilities found in {} packages",
+                    packages.len()
+                )
+                .green()
+            );
+        }
+    }
+
+    let lockfile_errors_found = !lockfile_errors.is_empty();
+    let mut registry_cache = RegistryCache::default();
+    let mut audit_findings = Vec::new();
+    for group in &groups {
+        let finding = audit_package(group, &lockfiles, scan.no_registry, &mut registry_cache);
+        if scan.json {
+            audit_findings.push(finding);
+        } else {
+            print_audit_finding(&finding);
+        }
+    }
+
+    if scan.json {
+        let report = AuditReport {
+            schema_version: 1,
+            source: "osv.dev",
+            findings: audit_findings,
+            lockfile_errors,
+        };
+        match serde_json::to_string_pretty(&report) {
+            Ok(output) => println!("{}", output),
+            Err(err) => {
+                eprintln!("Failed to serialize JSON output: {}", err);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    // Findings take precedence; otherwise an unparsed lockfile means we cannot report all-clear.
+    let exit_code = match (groups.is_empty(), lockfile_errors_found) {
+        (false, _) => EXIT_VULNERABILITIES_FOUND,
+        (true, true) => 1,
+        (true, false) => 0,
+    };
+    std::process::exit(exit_code);
+}
+
+fn audit_package(
+    group: &PackageFindings,
+    lockfiles: &[(LockFileType, std::path::PathBuf)],
+    no_registry: bool,
+    registry_cache: &mut RegistryCache,
+) -> AuditFinding {
+    let name = group.package.name.as_str();
+    let version = group.package.version.as_str();
+    let safe_range = group
+        .fixed
+        .as_deref()
+        .and_then(|fixed| SafeRange::parse(fixed, version).ok());
+
+    let lockfiles = lockfiles
+        .iter()
+        .map(|(lockfile_type, path)| {
+            analyze_lockfile(
+                lockfile_type,
+                path,
+                name,
+                version,
+                safe_range.as_ref(),
+                no_registry,
+                registry_cache,
+            )
+        })
+        .filter(|report| matches!(report.status, LockfileStatus::Found))
+        .collect();
+
+    AuditFinding {
+        package: ReportPackage {
+            name: name.to_string(),
+            version: version.to_string(),
+            fixed_range: safe_range.map(|range| range.normalized().to_string()),
+        },
+        vulnerabilities: group
+            .vulnerabilities
+            .iter()
+            .map(|finding| VulnerabilityReport {
+                id: finding.vulnerability.id.clone(),
+                aliases: finding.vulnerability.aliases.clone(),
+                summary: finding.vulnerability.summary.clone(),
+                severity: finding.vulnerability.severity().map(str::to_string),
+                fixed: finding.fixed.clone(),
+            })
+            .collect(),
+        lockfiles,
+    }
+}
+
+fn print_audit_finding(finding: &AuditFinding) {
+    let package = &finding.package;
+    let fix = match &package.fixed_range {
+        Some(range) => format!("safe: {}", range),
+        None => "no fix covering every advisory".to_string(),
+    };
+    println!(
+        "\n{}",
+        format!(
+            "🛡  {}@{} — {} known {} ({})",
+            package.name,
+            package.version,
+            finding.vulnerabilities.len(),
+            if finding.vulnerabilities.len() == 1 {
+                "vulnerability"
+            } else {
+                "vulnerabilities"
+            },
+            fix
+        )
+        .red()
+        .bold()
+    );
+    for vulnerability in &finding.vulnerabilities {
+        let mut ids = vec![vulnerability.id.as_str()];
+        ids.extend(vulnerability.aliases.iter().map(String::as_str));
+        let severity = vulnerability
+            .severity
+            .as_deref()
+            .map(|severity| format!(" [{}]", severity))
+            .unwrap_or_default();
+        let fixed = match &vulnerability.fixed {
+            Some(fixed) => format!("fixed in {}", fixed),
+            None => "no fix published".to_string(),
+        };
+        println!("  • {}{} — {}", ids.join(" / "), severity, fixed);
+        if let Some(summary) = &vulnerability.summary {
+            println!("    {}", summary);
+        }
+    }
+
+    for report in &finding.lockfiles {
+        print_lockfile_report(report, &package.name, &package.version);
+    }
+}
+
 fn main() {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -547,7 +801,11 @@ fn main() {
         Err(err) => err.exit(),
     };
 
-    let spec = match parse_package(&cli.package) {
+    if let Some(Command::Audit(args)) = cli.command {
+        run_audit(&args);
+    }
+
+    let spec = match parse_package(cli.package.as_deref().unwrap_or_default()) {
         Ok(spec) => spec,
         Err(e) => {
             match e {
@@ -574,13 +832,13 @@ fn main() {
         None => None,
     };
 
-    let lockfiles = find_lockfiles(&cli.path, cli.recursive);
+    let lockfiles = find_lockfiles(&cli.scan.path, cli.scan.recursive);
     if lockfiles.is_empty() {
-        eprintln!("No lockfiles found in {}", cli.path);
+        eprintln!("No lockfiles found in {}", cli.scan.path);
         std::process::exit(2);
     }
 
-    if cli.json {
+    if cli.scan.json {
         let mut registry_cache = RegistryCache::default();
         let lockfile_reports: Vec<LockfileReport> = lockfiles
             .iter()
@@ -591,7 +849,7 @@ fn main() {
                     spec.name,
                     spec.version,
                     safe_range.as_ref(),
-                    cli.no_registry,
+                    cli.scan.no_registry,
                     &mut registry_cache,
                 )
             })
@@ -627,7 +885,7 @@ fn main() {
             spec.name,
             spec.version,
             safe_range.as_ref(),
-            cli.no_registry,
+            cli.scan.no_registry,
             &mut registry_cache,
         );
         print_lockfile_report(&report, spec.name, spec.version);

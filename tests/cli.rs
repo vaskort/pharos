@@ -410,3 +410,235 @@ fn reports_direct_dependency_found_in_package_lockfile() {
     assert!(stdout.contains("Found pkg-a@1.0.0"));
     assert!(stdout.contains("pkg-a@1.0.0 (is a direct dependency)"));
 }
+
+const PKG_B_VULN: &str = r#"{
+  "id": "GHSA-test-pkgb",
+  "summary": "Prototype pollution in pkg-b",
+  "aliases": ["CVE-2026-0001"],
+  "database_specific": { "severity": "HIGH" },
+  "affected": [{
+    "package": { "ecosystem": "npm", "name": "pkg-b" },
+    "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "2.1.0" }] }]
+  }]
+}"#;
+
+/// Fake OSV API: reports `pkg-b@2.0.0` as vulnerable when `vulnerable` is true and
+/// records every request body it receives.
+fn spawn_fake_osv(vulnerable: bool) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = requests.clone();
+
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let request = read_http_request(&mut stream);
+            recorded.lock().unwrap().push(request.clone());
+            let (request_line, body) = request.split_once("\r\n\r\n").unwrap_or((&request, ""));
+
+            let response_body = if request_line.starts_with("POST /v1/querybatch") {
+                let parsed: serde_json::Value = serde_json::from_str(body).unwrap();
+                let results: Vec<_> = parsed["queries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|query| {
+                        if vulnerable
+                            && query["package"]["name"] == "pkg-b"
+                            && query["version"] == "2.0.0"
+                        {
+                            json!({ "vulns": [{ "id": "GHSA-test-pkgb", "modified": "2026-01-01T00:00:00Z" }] })
+                        } else {
+                            json!({})
+                        }
+                    })
+                    .collect();
+                json!({ "results": results }).to_string()
+            } else {
+                PKG_B_VULN.to_string()
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+
+    (address, requests)
+}
+
+fn read_http_request(stream: &mut std::net::TcpStream) -> String {
+    let mut buffer = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        let read = stream.read(&mut chunk).unwrap_or(0);
+        if read == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        let text = String::from_utf8_lossy(&buffer);
+        if let Some(header_end) = text.find("\r\n\r\n") {
+            let content_length = text[..header_end]
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())?
+                })
+                .unwrap_or(0);
+            if buffer.len() >= header_end + 4 + content_length {
+                break;
+            }
+        }
+    }
+    String::from_utf8_lossy(&buffer).to_string()
+}
+
+fn run_pharos_with_osv(args: &[&str], osv_url: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_pharos"))
+        .args(args)
+        .env("PHAROS_OSV_URL", osv_url)
+        .output()
+        .expect("failed to run pharos binary")
+}
+
+#[test]
+fn audit_reports_vulnerable_transitive_dependency_and_exits_with_found_code() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    write_package_json(dir.path(), r#"{ "dependencies": { "pkg-a": "^1.0.0" } }"#);
+    let (osv_url, _) = spawn_fake_osv(true);
+
+    let output = run_pharos_with_osv(&["audit", "--path", path, "--no-registry"], &osv_url);
+
+    assert_eq!(output.status.code(), Some(3));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("pkg-b@2.0.0"));
+    assert!(stdout.contains("GHSA-test-pkgb"));
+    assert!(stdout.contains("CVE-2026-0001"));
+    assert!(stdout.contains("Prototype pollution in pkg-b"));
+    assert!(stdout.contains("fixed in 2.1.0"));
+    assert!(stdout.contains("pkg-a from dependencies, requested as ^1.0.0"));
+}
+
+#[test]
+fn audit_reports_findings_as_json() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    let (osv_url, _) = spawn_fake_osv(true);
+
+    let output = run_pharos_with_osv(
+        &["audit", "--path", path, "--no-registry", "--json"],
+        &osv_url,
+    );
+
+    assert_eq!(output.status.code(), Some(3));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    let finding = &report["findings"][0];
+    assert_eq!(finding["package"]["name"], "pkg-b");
+    assert_eq!(finding["package"]["version"], "2.0.0");
+    assert_eq!(finding["package"]["fixed_range"], ">=2.1.0");
+    assert_eq!(finding["vulnerabilities"][0]["id"], "GHSA-test-pkgb");
+    assert_eq!(finding["vulnerabilities"][0]["aliases"][0], "CVE-2026-0001");
+    assert_eq!(finding["vulnerabilities"][0]["severity"], "HIGH");
+    assert_eq!(finding["vulnerabilities"][0]["fixed"], "2.1.0");
+    assert_eq!(finding["lockfiles"][0]["status"], "found");
+    assert_eq!(
+        finding["lockfiles"][0]["chains"][0]["links"][0]["name"],
+        "pkg-a"
+    );
+}
+
+#[test]
+fn audit_exits_successfully_when_no_vulnerabilities_are_found() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    let (osv_url, _) = spawn_fake_osv(false);
+
+    let output = run_pharos_with_osv(&["audit", "--path", path, "--no-registry"], &osv_url);
+
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("No known vulnerabilities found"));
+}
+
+#[test]
+fn audit_does_not_send_excluded_scopes_to_osv() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    write_yarn_lock(
+        dir.path(),
+        r#"# THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.
+# yarn lockfile v1
+
+
+"@internal/ui@^1.0.0":
+  version "1.0.0"
+  resolved "https://registry.yarnpkg.com/@internal/ui/-/ui-1.0.0.tgz"
+  integrity sha512-test
+
+pkg-b@^2.0.0:
+  version "2.0.0"
+  resolved "https://registry.yarnpkg.com/pkg-b/-/pkg-b-2.0.0.tgz"
+  integrity sha512-test
+"#,
+    );
+    let (osv_url, requests) = spawn_fake_osv(false);
+
+    let output = run_pharos_with_osv(
+        &["audit", "--path", path, "--exclude-scope", "@internal"],
+        &osv_url,
+    );
+
+    assert_eq!(output.status.code(), Some(0));
+    let requests = requests.lock().unwrap();
+    assert!(!requests.is_empty());
+    assert!(
+        requests
+            .iter()
+            .all(|request| !request.contains("@internal"))
+    );
+    assert!(requests.iter().any(|request| request.contains("pkg-b")));
+}
+
+#[test]
+fn audit_fails_clearly_when_osv_is_unreachable() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    let unused_port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+
+    let output = run_pharos_with_osv(
+        &["audit", "--path", path],
+        &format!("http://{}", unused_port),
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("OSV"));
+}
+
+#[test]
+fn audit_does_not_report_all_clear_when_a_lockfile_cannot_be_parsed() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    write_yarn_lock(dir.path(), "this is not a lockfile");
+    let (osv_url, _) = spawn_fake_osv(false);
+
+    let output = run_pharos_with_osv(&["audit", "--path", path], &osv_url);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Failed to parse yarn.lock"));
+    assert!(!stdout.contains("No known vulnerabilities"));
+}
