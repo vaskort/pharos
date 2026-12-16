@@ -79,7 +79,7 @@ impl LegacyArgs {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Find known vulnerabilities in lockfiles via OSV.dev and trace each one.
+    /// Find known vulnerabilities in lockfiles via OSV.dev and summarise them in a table.
     ///
     /// Sends package names and versions (never paths or file contents) to api.osv.dev.
     /// Use --exclude-scope for private packages.
@@ -118,6 +118,10 @@ pub(crate) struct AuditArgs {
     /// Do not send packages from this npm scope to OSV.dev (repeatable, e.g. @mycompany)
     #[arg(long = "exclude-scope", value_name = "SCOPE")]
     pub(crate) exclude_scopes: Vec<String>,
+
+    /// Also print every finding's advisories, dependency chains and remediation steps
+    #[arg(long)]
+    pub(crate) details: bool,
 }
 
 #[derive(Args)]

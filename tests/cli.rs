@@ -534,10 +534,16 @@ fn audit_reports_vulnerable_transitive_dependency_and_exits_with_found_code() {
     write_package_json(dir.path(), r#"{ "dependencies": { "pkg-a": "^1.0.0" } }"#);
     let (osv_url, _) = spawn_fake_osv(true);
 
-    let output = run_pharos_with_osv(&["audit", "--path", path, "--no-registry"], &osv_url);
+    let output = run_pharos_with_osv(
+        &["audit", "--path", path, "--no-registry", "--details"],
+        &osv_url,
+    );
 
     assert_eq!(output.status.code(), Some(3));
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let table = stdout.find("Severity").expect("table is printed");
+    let chain = stdout.find("── Chain 1 ──").expect("chains are printed");
+    assert!(table < chain);
     assert!(stdout.contains("pkg-b@2.0.0"));
     assert!(stdout.contains("GHSA-test-pkgb"));
     assert!(stdout.contains("CVE-2026-0001"));
@@ -832,4 +838,36 @@ fn trace_notes_when_osv_has_no_advisories() {
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("no known advisories for pkg-b@2.0.0")
     );
+}
+
+#[test]
+fn audit_prints_a_summary_table_without_chains_by_default() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    write_package_json(dir.path(), r#"{ "dependencies": { "pkg-a": "^1.0.0" } }"#);
+    let (osv_url, _) = spawn_fake_osv(true);
+
+    let output = run_pharos_with_osv(&["audit", "--path", path, "--no-registry"], &osv_url);
+
+    assert_eq!(output.status.code(), Some(3));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let header = stdout
+        .lines()
+        .find(|line| line.starts_with("Severity"))
+        .expect("table header is printed");
+    for column in ["Package", "Advisories", "Owner", "Fix", "Status"] {
+        assert!(header.contains(column));
+    }
+    let row = stdout
+        .lines()
+        .find(|line| line.contains("pkg-b@2.0.0"))
+        .expect("table row is printed");
+    assert!(row.contains("HIGH"));
+    assert!(row.contains("GHSA-test-pkgb"));
+    assert!(row.contains("pkg-a (deps)"));
+    assert!(stdout.contains("1 vulnerable package · 1 advisory · 1 lockfile"));
+    assert!(stdout.contains("--details"));
+    assert!(!stdout.contains("── Chain 1 ──"));
+    assert!(!stdout.contains("Prototype pollution in pkg-b"));
 }

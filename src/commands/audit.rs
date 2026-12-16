@@ -3,6 +3,7 @@ use crate::audit::{collect_audit_packages, group_findings};
 use crate::lockfile::{find_lockfiles, parse_dependency_entries, parse_lockfile};
 use crate::osv::{OsvClient, find_vulnerabilities_with};
 use crate::registry::RegistryCache;
+use crate::render::audit_table::render_audit_table;
 use crate::render::audit_text::print_audit_finding;
 use crate::render::trace_text::print_lockfile_report;
 use crate::report::{AuditFinding, AuditReport, LockfileReport, LockfileStatus};
@@ -74,8 +75,13 @@ pub(crate) fn run(args: &AuditArgs) -> ! {
         .collect();
 
     if !scan.json {
-        for finding in &audit_findings {
-            print_audit_finding(finding);
+        if !audit_findings.is_empty() {
+            println!("\n{}", render_audit_table(&audit_findings));
+        }
+        if args.details {
+            for finding in &audit_findings {
+                print_audit_finding(finding);
+            }
         }
     } else {
         let report = AuditReport {
