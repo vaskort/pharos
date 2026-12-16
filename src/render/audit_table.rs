@@ -95,6 +95,10 @@ fn push_unique(items: &mut Vec<String>, item: String) {
 }
 
 fn audit_row(finding: &AuditFinding) -> AuditRow {
+    let malicious = finding
+        .vulnerabilities
+        .iter()
+        .any(|vulnerability| vulnerability.malicious);
     let mut owners = Vec::new();
     let mut fixes = Vec::new();
     let mut statuses = Vec::new();
@@ -116,12 +120,15 @@ fn audit_row(finding: &AuditFinding) -> AuditRow {
         }
     }
 
+    // Malware is removed, not upgraded, so it overrides whatever the chains suggest.
     let fix = match fixes.as_slice() {
+        _ if malicious => "remove package".to_string(),
         [] => EMPTY_CELL.to_string(),
         [fix] => fix.clone(),
         fixes => format!("{} options (see --details)", fixes.len()),
     };
     let status = match statuses.as_slice() {
+        _ if malicious => "malware".to_string(),
         [] => RemediationStatus::Unavailable.label().to_string(),
         [status] => status.clone(),
         _ => "mixed".to_string(),
@@ -133,7 +140,11 @@ fn audit_row(finding: &AuditFinding) -> AuditRow {
         .collect();
 
     AuditRow {
-        severity: highest_severity(&finding.vulnerabilities),
+        severity: if malicious {
+            "CRITICAL".to_string()
+        } else {
+            highest_severity(&finding.vulnerabilities)
+        },
         package: format!("{}@{}", finding.package.name, finding.package.version),
         advisories: shortened_list(&advisories),
         owner: shortened_list(&owners),

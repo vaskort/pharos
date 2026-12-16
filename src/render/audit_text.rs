@@ -13,10 +13,7 @@ pub(crate) fn print_audit_finding(finding: &AuditFinding) {
 /// Prints the package headline and one entry per advisory. Shared by `audit --details`
 /// and `trace`.
 pub(crate) fn print_advisories(package: &ReportPackage, vulnerabilities: &[VulnerabilityReport]) {
-    let fix = match &package.fixed_range {
-        Some(range) => format!("safe: {}", range),
-        None => "no fix covering every advisory".to_string(),
-    };
+    let fix = headline_outcome(package, vulnerabilities);
     println!(
         "\n{}",
         format!(
@@ -42,13 +39,38 @@ pub(crate) fn print_advisories(package: &ReportPackage, vulnerabilities: &[Vulne
             .as_deref()
             .map(|severity| format!(" [{}]", severity))
             .unwrap_or_default();
-        let fixed = match &vulnerability.fixed {
-            Some(fixed) => format!("fixed in {}", fixed),
-            None => "no fix published".to_string(),
-        };
+        let fixed = advisory_outcome(vulnerability);
         println!("  • {}{} — {}", ids.join(" / "), severity, fixed);
         if let Some(summary) = &vulnerability.summary {
             println!("    {}", summary);
         }
     }
 }
+
+const REMOVE_MALICIOUS: &str = "malicious package, remove it";
+
+/// What the user can do about one advisory.
+fn advisory_outcome(vulnerability: &VulnerabilityReport) -> String {
+    match &vulnerability.fixed {
+        _ if vulnerability.malicious => REMOVE_MALICIOUS.to_string(),
+        Some(fixed) => format!("fixed in {}", fixed),
+        None => "no fix published".to_string(),
+    }
+}
+
+/// What the user can do about the package as a whole. Malware wins over any safe
+/// range, because upgrading a malicious package is not a fix.
+fn headline_outcome(package: &ReportPackage, vulnerabilities: &[VulnerabilityReport]) -> String {
+    let malicious = vulnerabilities
+        .iter()
+        .any(|vulnerability| vulnerability.malicious);
+    match &package.fixed_range {
+        _ if malicious => REMOVE_MALICIOUS.to_string(),
+        Some(range) => format!("safe: {}", range),
+        None => "no fix covering every advisory".to_string(),
+    }
+}
+
+#[cfg(test)]
+#[path = "audit_text_tests.rs"]
+mod tests;

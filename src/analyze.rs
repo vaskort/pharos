@@ -277,6 +277,7 @@ pub(crate) fn vulnerability_reports(group: &PackageFindings) -> Vec<Vulnerabilit
             summary: finding.vulnerability.summary.clone(),
             severity: finding.vulnerability.severity().map(str::to_string),
             fixed: finding.fixed.clone(),
+            malicious: finding.vulnerability.is_malicious(),
         })
         .collect()
 }

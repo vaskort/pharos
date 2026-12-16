@@ -36,6 +36,9 @@ pub(crate) struct VulnerabilityReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) severity: Option<String>,
     pub(crate) fixed: Option<String>,
+    /// The package itself is malware (an OSV `MAL-` record): remove it, do not upgrade.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) malicious: bool,
 }
 
 #[derive(Debug, Serialize)]

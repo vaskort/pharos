@@ -9,6 +9,7 @@ fn advisory(id: &str, severity: Option<&str>) -> VulnerabilityReport {
         summary: None,
         severity: severity.map(str::to_string),
         fixed: None,
+        malicious: false,
     }
 }
 
@@ -205,4 +206,30 @@ fn shortens_long_advisory_lists() {
     )];
 
     assert_eq!(audit_rows(&findings)[0].advisories, "GHSA-1, GHSA-2 +2");
+}
+
+#[test]
+fn tells_the_user_to_remove_a_malicious_package() {
+    let malware = VulnerabilityReport {
+        malicious: true,
+        ..advisory("MAL-2026-1234", None)
+    };
+    let findings = [
+        finding("zeta@1.0.0", vec![advisory("GHSA-1", Some("HIGH"))], vec![]),
+        finding(
+            "evil-pkg@1.0.0",
+            vec![malware],
+            vec![chain(
+                Some(("some-parent", "dependencies")),
+                Some(action(ActionKind::OwnerUpdate, "some-parent", "2.0.0")),
+            )],
+        ),
+    ];
+
+    let rows = audit_rows(&findings);
+
+    assert_eq!(rows[0].package, "evil-pkg@1.0.0");
+    assert_eq!(rows[0].severity, "CRITICAL");
+    assert_eq!(rows[0].fix, "remove package");
+    assert_eq!(rows[0].status, "malware");
 }

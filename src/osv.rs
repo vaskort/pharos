@@ -43,6 +43,9 @@ pub struct Vulnerability {
     pub summary: Option<String>,
     #[serde(default)]
     pub aliases: Vec<String>,
+    /// Timestamp set by OSV when the advisory was retracted.
+    #[serde(default)]
+    withdrawn: Option<String>,
     #[serde(default)]
     database_specific: Option<DatabaseSpecific>,
     #[serde(default)]
@@ -83,6 +86,19 @@ struct RangeEvent {
 }
 
 impl Vulnerability {
+    /// A withdrawn advisory was retracted by its source and no longer applies.
+    pub fn is_withdrawn(&self) -> bool {
+        self.withdrawn.is_some()
+    }
+
+    /// `MAL-` records mark the package itself as malware rather than as having a
+    /// bug, so the remedy is removal, not an upgrade.
+    pub fn is_malicious(&self) -> bool {
+        std::iter::once(&self.id)
+            .chain(&self.aliases)
+            .any(|id| id.starts_with("MAL-"))
+    }
+
     /// Severity label from the source database (e.g. GHSA's `CRITICAL`), if any.
     pub fn severity(&self) -> Option<&str> {
         self.database_specific
@@ -191,6 +207,9 @@ pub fn find_vulnerabilities_with<F: OsvFetcher>(
                 vulnerability
             }
         };
+        if vulnerability.is_withdrawn() {
+            continue;
+        }
         let fixed = vulnerability.fixed_version_for(&package.name, &package.version);
         findings.push(Finding {
             package,

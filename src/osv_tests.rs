@@ -84,6 +84,7 @@ fn returns_no_fixed_version_when_only_last_affected_is_known() {
 }
 
 struct FakeOsv {
+    record: &'static str,
     batch_calls: std::sync::Mutex<Vec<Vec<PackageVersion>>>,
     vuln_calls: std::sync::Mutex<Vec<String>>,
 }
@@ -91,6 +92,7 @@ struct FakeOsv {
 impl FakeOsv {
     fn new() -> Self {
         Self {
+            record: MINIMIST_VULN,
             batch_calls: std::sync::Mutex::new(Vec::new()),
             vuln_calls: std::sync::Mutex::new(Vec::new()),
         }
@@ -115,7 +117,7 @@ impl OsvFetcher for FakeOsv {
 
     fn fetch_vulnerability(&self, id: &str) -> Result<Vulnerability, String> {
         self.vuln_calls.lock().unwrap().push(id.to_string());
-        parse_vulnerability(MINIMIST_VULN)
+        parse_vulnerability(self.record)
     }
 }
 
@@ -171,4 +173,38 @@ fn returns_no_findings_without_calling_osv_for_empty_input() {
 
     assert!(findings.is_empty());
     assert!(fake.batch_calls.lock().unwrap().is_empty());
+}
+
+const WITHDRAWN_VULN: &str = r#"{
+  "id": "GHSA-xvch-5gv4-984h",
+  "withdrawn": "2026-02-01T00:00:00Z",
+  "affected": [{
+    "package": { "ecosystem": "npm", "name": "minimist" },
+    "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "1.2.6" }] }]
+  }]
+}"#;
+
+#[test]
+fn drops_withdrawn_advisories() {
+    let fake = FakeOsv {
+        record: WITHDRAWN_VULN,
+        ..FakeOsv::new()
+    };
+
+    let findings = find_vulnerabilities_with(&fake, &[package("minimist", "1.2.5")]).unwrap();
+
+    assert!(findings.is_empty());
+}
+
+#[test]
+fn recognises_malicious_package_advisories_by_id_or_alias() {
+    let by_id = parse_vulnerability(r#"{ "id": "MAL-2026-1234" }"#).unwrap();
+    let by_alias =
+        parse_vulnerability(r#"{ "id": "GHSA-aaaa-bbbb-cccc", "aliases": ["MAL-2026-1"] }"#)
+            .unwrap();
+    let ordinary = parse_vulnerability(MINIMIST_VULN).unwrap();
+
+    assert!(by_id.is_malicious());
+    assert!(by_alias.is_malicious());
+    assert!(!ordinary.is_malicious());
 }
