@@ -23,20 +23,20 @@ Pass any exact `package@version` reported by Dependabot, Snyk, `npm audit`, `yar
 ## Run without installing
 
 ```bash
-npx pharos-cli@latest request@2.88.2 --path ./my-app
+npx pharos-cli@latest trace request@2.88.2 --path ./my-app
 ```
 
 The package argument must include an exact version:
 
 ```bash
-pharos <package>@<version>
+pharos trace <package>@<version>
 ```
 
 ## Install globally
 
 ```bash
 npm install -g pharos-cli
-pharos request@2.88.2 --path ./my-app
+pharos trace request@2.88.2 --path ./my-app
 ```
 
 ## Choose a project
@@ -44,19 +44,19 @@ pharos request@2.88.2 --path ./my-app
 By default, Pharos scans the current directory:
 
 ```bash
-pharos minimist@1.2.5
+pharos trace minimist@1.2.5
 ```
 
 Pass `--path` to scan another project:
 
 ```bash
-pharos qs@6.13.0 --path ./apps/web
+pharos trace qs@6.13.0 --path ./apps/web
 ```
 
 Use `--recursive` when you want to scan multiple nested projects:
 
 ```bash
-pharos semver@7.0.0 --path ~/projects --recursive
+pharos trace semver@7.0.0 --path ~/projects --recursive
 ```
 
 ## What to do next

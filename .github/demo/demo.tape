@@ -24,7 +24,7 @@ Type "# Dependabot: qs@6.15.0 is vulnerable. But qs isn't in my package.json... 
 Enter
 Sleep 1.5s
 
-Type "npx pharos-cli qs@6.15.0 --recursive"
+Type "npx pharos-cli trace qs@6.15.0 --recursive"
 Sleep 500ms
 Enter
 Sleep 4s

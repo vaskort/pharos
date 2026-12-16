@@ -33,7 +33,7 @@ Use Pharos when a security tool tells you a specific package version is vulnerab
 
 ```bash
 # Dependabot, yarn audit, or npm audit reports request@2.88.2
-npx pharos-cli@latest request@2.88.2 --path ./my-app
+npx pharos-cli@latest trace request@2.88.2 --path ./my-app
 ```
 
 The output answers:
@@ -60,48 +60,57 @@ Pharos does not maintain a vulnerability database, assign severities, or replace
 Run without installing:
 
 ```bash
-npx pharos-cli@latest <package>@<version>
+npx pharos-cli@latest trace <package>@<version>
 ```
 
 Or install globally:
 
 ```bash
 npm install -g pharos-cli
-pharos <package>@<version>
+pharos trace <package>@<version>
 ```
 
 ## Usage
 
+Pharos has two commands:
+
+- `pharos trace <package>@<version>` explains one vulnerable package: where it comes from, who owns it and what to change.
+- `pharos audit` scans every lockfile for known vulnerabilities and summarises them in a table.
+
+### Trace
+
 ```bash
 # Check current directory for yarn.lock or package-lock.json
-pharos minimist@1.2.5
+pharos trace minimist@1.2.5
 
 # Check a specific project
-pharos qs@6.13.0 --path ./my-app
+pharos trace qs@6.13.0 --path ./my-app
 
 # Search nested projects recursively
-pharos semver@7.0.0 --path ~/projects --recursive
+pharos trace semver@7.0.0 --path ~/projects --recursive
 
 # Print machine-readable output for CI or downstream tooling
-pharos qs@6.13.0 --path ./my-app --json
+pharos trace qs@6.13.0 --path ./my-app --json
 
-# Prove that the proposed path only permits fixed releases
-pharos qs@6.13.0 --fixed ">=6.14.0 <7"
+# Verify against a fixed version you already know, without asking OSV.dev
+pharos trace qs@6.13.0 --fixed ">=6.14.0 <7"
 
 # Trace chains without contacting the npm registry
-pharos qs@6.13.0 --no-registry
-
-# Find every known vulnerability in the lockfiles and trace each one
-pharos audit --recursive
+pharos trace qs@6.13.0 --no-registry
 ```
 
-### Options
+`trace` asks [OSV.dev](https://osv.dev) for the advisories affecting the package version and uses the version that fixes all of them to verify which parent upgrade pulls in a safe release. If OSV.dev is unreachable or lists no advisory, Pharos still prints the chains and labels its advice as a candidate.
+
+Options:
 
 - `-p, --path <PATH>` - Directory to search (default: current directory)
 - `-r, --recursive` - Search subdirectories for additional lockfiles
 - `--json` - Print machine-readable JSON instead of human-readable text
-- `--fixed <VERSION_OR_RANGE>` - Verify remediation against a minimum fixed version or complete safe range
+- `--fixed <VERSION_OR_RANGE>` - Verify remediation against a minimum fixed version or complete safe range (skips the OSV.dev lookup)
+- `--no-osv` - Do not ask OSV.dev for the package's advisories and fixed version
 - `--no-registry` - Skip registry lookups and print dependency chains only
+
+The older form without `trace` (`pharos qs@6.13.0`) still works but is deprecated and prints a note on stderr.
 
 ### Audit
 
@@ -109,15 +118,33 @@ pharos audit --recursive
 
 ```bash
 pharos audit --path ./my-app
+pharos audit --details                    # add advisories, chains and steps per finding
 pharos audit --json                       # machine-readable findings
 pharos audit --exclude-scope @mycompany   # keep private package names private
 ```
 
+The default output is one row per vulnerable package version, most severe first:
+
+```text
+Severity  Package         Advisories                Owner           Fix                           Status
+CRITICAL  minimist@1.2.5  GHSA-xvch-5gv4-984h       mkdirp (deps)   owner update mkdirp >= 0.5.6  semver verified
+HIGH      qs@6.13.0       GHSA-aaaa-bbbb-cccc +1    express (deps)  2 options (see --details)     semver verified
+MODERATE  foo@1.0.0       GHSA-dddd-eeee-ffff       —               override foo >= 1.0.3         candidate
+
+3 vulnerable packages · 4 advisories · 2 lockfiles
+Run `pharos-cli trace <pkg>@<version>` for chains, or re-run with --details.
+```
+
+- **Owner** is the `package.json` dependency that brings the package in.
+- **Fix** is the recommended change. When different chains need different changes, the row counts the options and `--details` lists them.
+- **Status** says whether the fix was verified against the safe range (`semver verified`), is only a suggestion (`candidate`), or could not be worked out (`unavailable`).
+
 It accepts `--path`, `--recursive`, `--json` and `--no-registry`, plus:
 
+- `--details` - Also print every finding's advisories, dependency chains and remediation steps
 - `--exclude-scope <SCOPE>` - Do not send packages from this npm scope to OSV.dev (repeatable)
 
-**Privacy:** audit sends package names and versions to `api.osv.dev`; it never sends file paths, repository names or file contents. Packages from `file:`, `link:`, `workspace:`, git and tarball sources are skipped automatically. Use `--exclude-scope` for private registry packages.
+**Privacy:** `audit` and `trace` send package names and versions to `api.osv.dev`; they never send file paths, repository names or file contents. In `audit`, packages from `file:`, `link:`, `workspace:`, git and tarball sources are skipped automatically; use `--exclude-scope` for private registry packages. For `trace`, pass `--no-osv` or `--fixed` to send nothing.
 
 ### Exit codes
 
@@ -226,7 +253,7 @@ Use `--json` when another tool needs to consume Pharos output.
               "instructions": [
                 "Change package.json dependencies.pkg-a from \"1.0.0\" to \"1.0.1\"",
                 "Run yarn install",
-                "Rerun pharos pkg-a@1.0.0 --fixed '1.0.1'"
+                "Rerun pharos trace pkg-a@1.0.0 --fixed '1.0.1'"
               ]
             },
             "alternatives": []

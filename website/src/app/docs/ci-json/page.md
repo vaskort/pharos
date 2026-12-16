@@ -5,7 +5,7 @@ title: JSON reports
 Use `--json` when another tool needs to consume Pharos output. {% .lead %}
 
 ```bash
-pharos qs@6.13.0 --path ./my-app --json
+pharos trace qs@6.13.0 --path ./my-app --json
 ```
 
 The top-level report includes the target package and a list of lockfile results:
@@ -28,6 +28,8 @@ The top-level report includes the target package and a list of lockfile results:
   ]
 }
 ```
+
+When `trace` finds advisories on OSV.dev, the report also has a top-level `vulnerabilities` array (`id`, `aliases`, `summary`, `severity`, `fixed`) and `package.fixed_range` is filled from them. The array is omitted when the lookup is skipped with `--fixed` or `--no-osv`, or when nothing is found.
 
 ## Status values
 

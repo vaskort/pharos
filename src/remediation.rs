@@ -531,7 +531,7 @@ fn manifest_action(
     ];
     if let Some(safe_range) = safe_range {
         instructions.push(format!(
-            "Rerun pharos {}@{} --fixed '{}'",
+            "Rerun pharos trace {}@{} --fixed '{}'",
             package, current_version, safe_range.raw
         ));
     } else {
@@ -576,7 +576,7 @@ fn override_action(
             ),
             format!("Run {}", install),
             format!(
-                "Rerun pharos {}@{} --fixed '{}' and run the project test suite",
+                "Rerun pharos trace {}@{} --fixed '{}' and run the project test suite",
                 package_name, package_version, safe_range.raw
             ),
         ],
@@ -617,7 +617,7 @@ fn lockfile_refresh_action(
         instructions: vec![
             format!("Run {}", command),
             format!(
-                "Rerun pharos {}@{} --fixed '{}' to verify the resolved lockfile",
+                "Rerun pharos trace {}@{} --fixed '{}' to verify the resolved lockfile",
                 package_name, package_version, safe_range.raw
             ),
         ],
