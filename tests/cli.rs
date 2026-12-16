@@ -6,9 +6,13 @@ use std::path::Path;
 use std::process::{Command, Output};
 use tempfile::tempdir;
 
+/// Closed local port, so runs that do not opt into a fake OSV server never reach the real API.
+const UNREACHABLE_OSV_URL: &str = "http://127.0.0.1:1";
+
 fn run_pharos(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pharos"))
         .args(args)
+        .env("PHAROS_OSV_URL", UNREACHABLE_OSV_URL)
         .output()
         .expect("failed to run pharos binary")
 }
@@ -32,6 +36,7 @@ fn run_pharos_with_registry(args: &[&str], response_body: &'static str) -> Outpu
     Command::new(env!("CARGO_BIN_EXE_pharos"))
         .args(args)
         .env("PHAROS_REGISTRY_URL", format!("http://{}", address))
+        .env("PHAROS_OSV_URL", UNREACHABLE_OSV_URL)
         .output()
         .expect("failed to run pharos binary")
 }
@@ -164,7 +169,7 @@ fn reports_direct_dependency_as_json() {
     let path = dir.path().to_str().unwrap();
     copy_fixture_as_yarn_lock(dir.path(), "single_package.lock");
 
-    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json"]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json", "--no-osv"]);
 
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
@@ -196,7 +201,7 @@ fn reports_direct_dependency_owner_as_json() {
         }"#,
     );
 
-    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json"]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json", "--no-osv"]);
 
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
@@ -221,7 +226,7 @@ fn reports_invalid_package_json_warning_as_json() {
     copy_fixture_as_yarn_lock(dir.path(), "single_package.lock");
     write_package_json(dir.path(), "not json");
 
-    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json"]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json", "--no-osv"]);
 
     assert!(output.status.success());
 
@@ -246,7 +251,7 @@ fn reports_missing_package_as_json() {
     let path = dir.path().to_str().unwrap();
     copy_fixture_as_yarn_lock(dir.path(), "single_package.lock");
 
-    let output = run_pharos(&["trace", "pkg-z@1.0.0", "--path", path, "--json"]);
+    let output = run_pharos(&["trace", "pkg-z@1.0.0", "--path", path, "--json", "--no-osv"]);
 
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
@@ -375,7 +380,7 @@ fn reports_lockfile_parse_error_as_json() {
     let path = dir.path().to_str().unwrap();
     write_yarn_lock(dir.path(), "not valid yarn lock content");
 
-    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json"]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json", "--no-osv"]);
 
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
@@ -691,4 +696,140 @@ fn bare_form_prints_deprecation_note_on_stderr_only() {
     assert!(stderr.contains("pharos-cli trace pkg-b@2.0.0"));
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["package"]["name"], "pkg-b");
+}
+
+#[test]
+fn trace_looks_up_the_fixed_version_in_osv() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    let (osv_url, _) = spawn_fake_osv(true);
+
+    let output = run_pharos_with_osv(
+        &[
+            "trace",
+            "pkg-b@2.0.0",
+            "--path",
+            path,
+            "--no-registry",
+            "--json",
+        ],
+        &osv_url,
+    );
+
+    assert!(output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["package"]["fixed_range"], ">=2.1.0");
+    assert_eq!(report["vulnerabilities"][0]["id"], "GHSA-test-pkgb");
+    assert_eq!(report["vulnerabilities"][0]["fixed"], "2.1.0");
+}
+
+#[test]
+fn trace_prints_osv_advisories_above_the_chains() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    let (osv_url, _) = spawn_fake_osv(true);
+
+    let output = run_pharos_with_osv(
+        &["trace", "pkg-b@2.0.0", "--path", path, "--no-registry"],
+        &osv_url,
+    );
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let advisory = stdout.find("GHSA-test-pkgb").expect("advisory is printed");
+    let chain = stdout.find("── Chain 1 ──").expect("chain is printed");
+    assert!(advisory < chain);
+    assert!(stdout.contains("fixed in 2.1.0"));
+    assert!(stdout.contains("safe: >=2.1.0"));
+}
+
+#[test]
+fn trace_fixed_flag_takes_precedence_over_osv() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    let (osv_url, requests) = spawn_fake_osv(true);
+
+    let output = run_pharos_with_osv(
+        &[
+            "trace",
+            "pkg-b@2.0.0",
+            "--path",
+            path,
+            "--no-registry",
+            "--json",
+            "--fixed",
+            "2.5.0",
+        ],
+        &osv_url,
+    );
+
+    assert!(output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["package"]["fixed_range"], ">=2.5.0");
+    assert!(requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn trace_no_osv_flag_sends_nothing_to_osv() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    let (osv_url, requests) = spawn_fake_osv(true);
+
+    let output = run_pharos_with_osv(
+        &[
+            "trace",
+            "pkg-b@2.0.0",
+            "--path",
+            path,
+            "--no-registry",
+            "--json",
+            "--no-osv",
+        ],
+        &osv_url,
+    );
+
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["package"].get("fixed_range").is_none());
+    assert!(report.get("vulnerabilities").is_none());
+    assert!(requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn trace_still_reports_chains_when_osv_is_unreachable() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+
+    let output = run_pharos(&["trace", "pkg-b@2.0.0", "--path", path, "--no-registry"]);
+
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Found pkg-b@2.0.0"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("OSV lookup failed"));
+    assert!(stderr.contains("--fixed"));
+}
+
+#[test]
+fn trace_notes_when_osv_has_no_advisories() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    let (osv_url, _) = spawn_fake_osv(false);
+
+    let output = run_pharos_with_osv(
+        &["trace", "pkg-b@2.0.0", "--path", path, "--no-registry"],
+        &osv_url,
+    );
+
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Found pkg-b@2.0.0"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("no known advisories for pkg-b@2.0.0")
+    );
 }

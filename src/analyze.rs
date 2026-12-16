@@ -258,6 +258,29 @@ pub(crate) fn analyze_lockfile(
     }
 }
 
+/// The range of versions that fixes every advisory in `group`, or `None` when
+/// any advisory has no published fix.
+pub(crate) fn safe_range_for(group: &PackageFindings) -> Option<SafeRange> {
+    group
+        .fixed
+        .as_deref()
+        .and_then(|fixed| SafeRange::parse(fixed, &group.package.version).ok())
+}
+
+pub(crate) fn vulnerability_reports(group: &PackageFindings) -> Vec<VulnerabilityReport> {
+    group
+        .vulnerabilities
+        .iter()
+        .map(|finding| VulnerabilityReport {
+            id: finding.vulnerability.id.clone(),
+            aliases: finding.vulnerability.aliases.clone(),
+            summary: finding.vulnerability.summary.clone(),
+            severity: finding.vulnerability.severity().map(str::to_string),
+            fixed: finding.fixed.clone(),
+        })
+        .collect()
+}
+
 pub(crate) fn audit_package(
     group: &PackageFindings,
     lockfiles: &[(LockFileType, std::path::PathBuf)],
@@ -266,10 +289,7 @@ pub(crate) fn audit_package(
 ) -> AuditFinding {
     let name = group.package.name.as_str();
     let version = group.package.version.as_str();
-    let safe_range = group
-        .fixed
-        .as_deref()
-        .and_then(|fixed| SafeRange::parse(fixed, version).ok());
+    let safe_range = safe_range_for(group);
 
     let lockfiles = lockfiles
         .iter()
@@ -293,17 +313,7 @@ pub(crate) fn audit_package(
             version: version.to_string(),
             fixed_range: safe_range.map(|range| range.normalized().to_string()),
         },
-        vulnerabilities: group
-            .vulnerabilities
-            .iter()
-            .map(|finding| VulnerabilityReport {
-                id: finding.vulnerability.id.clone(),
-                aliases: finding.vulnerability.aliases.clone(),
-                summary: finding.vulnerability.summary.clone(),
-                severity: finding.vulnerability.severity().map(str::to_string),
-                fixed: finding.fixed.clone(),
-            })
-            .collect(),
+        vulnerabilities: vulnerability_reports(group),
         lockfiles,
     }
 }

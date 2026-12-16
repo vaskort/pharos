@@ -1,10 +1,13 @@
 use crate::TraceArgs;
-use crate::analyze::analyze_lockfile;
+use crate::analyze::{analyze_lockfile, safe_range_for, vulnerability_reports};
+use crate::audit::{PackageFindings, group_findings};
 use crate::lockfile::find_lockfiles;
+use crate::osv::{OsvClient, PackageVersion, find_vulnerabilities_with};
 use crate::registry::RegistryCache;
 use crate::remediation::SafeRange;
+use crate::render::audit_text::print_advisories;
 use crate::render::trace_text::print_lockfile_report;
-use crate::report::{LockfileReport, Report, ReportPackage};
+use crate::report::{LockfileReport, Report, ReportPackage, VulnerabilityReport};
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct PackageSpec<'a> {
@@ -77,6 +80,41 @@ pub(crate) fn run(args: &TraceArgs) {
         std::process::exit(2);
     }
 
+    // Without --fixed, ask OSV.dev which version fixes this package so that parent
+    // upgrades can be verified instead of only suggested.
+    let mut vulnerabilities: Vec<VulnerabilityReport> = Vec::new();
+    let safe_range = match safe_range {
+        Some(range) => Some(range),
+        None if args.no_osv => None,
+        None => match lookup_advisories(spec.name, spec.version) {
+            Ok(Some(group)) => {
+                vulnerabilities = vulnerability_reports(&group);
+                safe_range_for(&group)
+            }
+            Ok(None) => {
+                eprintln!(
+                    "note: OSV.dev lists no known advisories for {}@{}; pass --fixed to verify a fix",
+                    spec.name, spec.version
+                );
+                None
+            }
+            Err(err) => {
+                eprintln!(
+                    "note: OSV lookup failed ({}); remediation is not verified. Pass --fixed to verify a fix, or --no-osv to skip the lookup",
+                    err
+                );
+                None
+            }
+        },
+    };
+    let package = ReportPackage {
+        name: spec.name.to_string(),
+        version: spec.version.to_string(),
+        fixed_range: safe_range
+            .as_ref()
+            .map(|range| range.normalized().to_string()),
+    };
+
     if scan.json {
         let mut registry_cache = RegistryCache::default();
         let lockfile_reports: Vec<LockfileReport> = lockfiles
@@ -95,13 +133,8 @@ pub(crate) fn run(args: &TraceArgs) {
             .collect();
         let report = Report {
             schema_version: 1,
-            package: ReportPackage {
-                name: spec.name.to_string(),
-                version: spec.version.to_string(),
-                fixed_range: safe_range
-                    .as_ref()
-                    .map(|range| range.normalized().to_string()),
-            },
+            package,
+            vulnerabilities,
             lockfiles: lockfile_reports,
         };
 
@@ -114,6 +147,10 @@ pub(crate) fn run(args: &TraceArgs) {
         }
 
         return;
+    }
+
+    if !vulnerabilities.is_empty() {
+        print_advisories(&package, &vulnerabilities);
     }
 
     let mut registry_cache = RegistryCache::default();
@@ -129,6 +166,17 @@ pub(crate) fn run(args: &TraceArgs) {
         );
         print_lockfile_report(&report, spec.name, spec.version);
     }
+}
+
+/// Asks OSV.dev for the advisories affecting one package version.
+fn lookup_advisories(name: &str, version: &str) -> Result<Option<PackageFindings>, String> {
+    let package = PackageVersion {
+        name: name.to_string(),
+        version: version.to_string(),
+    };
+    let client = OsvClient::new()?;
+    let findings = find_vulnerabilities_with(&client, &[package])?;
+    Ok(group_findings(findings).into_iter().next())
 }
 
 #[cfg(test)]

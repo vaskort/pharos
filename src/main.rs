@@ -56,6 +56,9 @@ struct LegacyArgs {
 
     #[arg(long, value_name = "VERSION_OR_RANGE", hide = true)]
     fixed: Option<String>,
+
+    #[arg(long, hide = true)]
+    no_osv: bool,
 }
 
 impl LegacyArgs {
@@ -63,6 +66,7 @@ impl LegacyArgs {
         TraceArgs {
             package: self.package.unwrap_or_default(),
             fixed: self.fixed,
+            no_osv: self.no_osv,
             scan: ScanArgs {
                 path: self.path,
                 recursive: self.recursive,
@@ -82,6 +86,9 @@ enum Command {
     Audit(AuditArgs),
 
     /// Trace one package version: where it comes from, who owns it and how to fix it.
+    ///
+    /// Unless --fixed or --no-osv is given, sends the package name and version
+    /// (never paths or file contents) to api.osv.dev to find the fixed version.
     Trace(TraceArgs),
 }
 
@@ -94,9 +101,13 @@ pub(crate) struct TraceArgs {
     #[command(flatten)]
     pub(crate) scan: ScanArgs,
 
-    /// Minimum fixed version or complete safe semver range
+    /// Minimum fixed version or complete safe semver range (skips the OSV.dev lookup)
     #[arg(long, value_name = "VERSION_OR_RANGE")]
     pub(crate) fixed: Option<String>,
+
+    /// Do not ask OSV.dev for this package's advisories and fixed version
+    #[arg(long)]
+    pub(crate) no_osv: bool,
 }
 
 #[derive(Args)]

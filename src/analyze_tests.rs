@@ -117,3 +117,31 @@ mod group_chains_by_owner_tests {
         );
     }
 }
+
+mod safe_range_for_tests {
+    use super::*;
+    use crate::osv::PackageVersion;
+
+    fn findings(fixed: Option<&str>) -> PackageFindings {
+        PackageFindings {
+            package: PackageVersion {
+                name: "pkg-b".to_string(),
+                version: "2.0.0".to_string(),
+            },
+            vulnerabilities: Vec::new(),
+            fixed: fixed.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn builds_a_range_from_the_fixed_version() {
+        let range = safe_range_for(&findings(Some("2.1.0"))).unwrap();
+
+        assert_eq!(range.normalized(), ">=2.1.0");
+    }
+
+    #[test]
+    fn returns_none_when_an_advisory_has_no_fix() {
+        assert!(safe_range_for(&findings(None)).is_none());
+    }
+}

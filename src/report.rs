@@ -5,6 +5,9 @@ use serde::Serialize;
 pub(crate) struct Report {
     pub(crate) schema_version: u8,
     pub(crate) package: ReportPackage,
+    /// Advisories OSV.dev lists for the traced package; empty when the lookup was skipped.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) vulnerabilities: Vec<VulnerabilityReport>,
     pub(crate) lockfiles: Vec<LockfileReport>,
 }
 
