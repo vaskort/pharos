@@ -4,15 +4,29 @@ use super::*;
 fn parses_batch_response_with_empty_results() {
     let json = r#"{"results":[{"vulns":[{"id":"GHSA-xvch-5gv4-984h","modified":"2026-03-13T22:11:59Z"}]},{}]}"#;
 
-    let ids = parse_batch_response(json).unwrap();
+    let pages = parse_batch_response(json).unwrap();
 
     assert_eq!(
-        ids,
+        pages,
         vec![
-            vec!["GHSA-xvch-5gv4-984h".to_string()],
-            Vec::<String>::new()
+            BatchPage {
+                ids: vec!["GHSA-xvch-5gv4-984h".to_string()],
+                next_page_token: None,
+            },
+            BatchPage::default(),
         ]
     );
+}
+
+#[test]
+fn parses_next_page_token_and_ignores_an_empty_one() {
+    let json =
+        r#"{"results":[{"vulns":[{"id":"A"}],"next_page_token":"tok"},{"next_page_token":""}]}"#;
+
+    let pages = parse_batch_response(json).unwrap();
+
+    assert_eq!(pages[0].next_page_token.as_deref(), Some("tok"));
+    assert_eq!(pages[1].next_page_token, None);
 }
 
 const MINIMIST_VULN: &str = r#"{
@@ -85,7 +99,7 @@ fn returns_no_fixed_version_when_only_last_affected_is_known() {
 
 struct FakeOsv {
     record: &'static str,
-    batch_calls: std::sync::Mutex<Vec<Vec<PackageVersion>>>,
+    batch_calls: std::sync::Mutex<Vec<Vec<BatchQuery>>>,
     vuln_calls: std::sync::Mutex<Vec<String>>,
 }
 
@@ -100,18 +114,28 @@ impl FakeOsv {
 }
 
 impl OsvFetcher for FakeOsv {
-    fn query_batch(&self, packages: &[PackageVersion]) -> Result<Vec<Vec<String>>, String> {
-        self.batch_calls.lock().unwrap().push(packages.to_vec());
-        Ok(packages
+    fn query_batch(&self, queries: &[BatchQuery]) -> Result<Vec<BatchPage>, String> {
+        self.batch_calls.lock().unwrap().push(queries.to_vec());
+        Ok(queries
             .iter()
-            .map(
-                |package| match (package.name.as_str(), package.version.as_str()) {
-                    ("minimist", "1.2.5") | ("minimist", "0.1.0") => {
-                        vec!["GHSA-xvch-5gv4-984h".to_string()]
-                    }
-                    _ => Vec::new(),
-                },
-            )
+            .map(|query| {
+                let package = (query.package.name.as_str(), query.package.version.as_str());
+                match (package, query.page_token.as_deref()) {
+                    (("minimist", "1.2.5") | ("minimist", "0.1.0"), None) => BatchPage {
+                        ids: vec!["GHSA-xvch-5gv4-984h".to_string()],
+                        next_page_token: None,
+                    },
+                    (("paged", "1.0.0"), None) => BatchPage {
+                        ids: vec!["PAGE-1".to_string()],
+                        next_page_token: Some("second".to_string()),
+                    },
+                    (("paged", "1.0.0"), Some("second")) => BatchPage {
+                        ids: vec!["PAGE-2".to_string(), "PAGE-1".to_string()],
+                        next_page_token: None,
+                    },
+                    _ => BatchPage::default(),
+                }
+            })
             .collect())
     }
 
@@ -207,4 +231,49 @@ fn recognises_malicious_package_advisories_by_id_or_alias() {
     assert!(by_id.is_malicious());
     assert!(by_alias.is_malicious());
     assert!(!ordinary.is_malicious());
+}
+
+#[test]
+fn follows_next_page_tokens_for_only_the_queries_that_returned_one() {
+    let fake = FakeOsv::new();
+    let packages = vec![package("left-pad", "1.3.0"), package("paged", "1.0.0")];
+
+    find_vulnerabilities_with(&fake, &packages).unwrap();
+
+    let batch_calls = fake.batch_calls.lock().unwrap();
+    assert_eq!(batch_calls.len(), 2);
+    assert_eq!(batch_calls[0].len(), 2);
+    assert_eq!(
+        batch_calls[1],
+        vec![BatchQuery {
+            package: package("paged", "1.0.0"),
+            page_token: Some("second".to_string()),
+        }]
+    );
+    assert_eq!(*fake.vuln_calls.lock().unwrap(), vec!["PAGE-1", "PAGE-2"]);
+}
+
+struct EndlessPages;
+
+impl OsvFetcher for EndlessPages {
+    fn query_batch(&self, queries: &[BatchQuery]) -> Result<Vec<BatchPage>, String> {
+        Ok(queries
+            .iter()
+            .map(|_| BatchPage {
+                ids: Vec::new(),
+                next_page_token: Some("again".to_string()),
+            })
+            .collect())
+    }
+
+    fn fetch_vulnerability(&self, _id: &str) -> Result<Vulnerability, String> {
+        unreachable!("no advisory is ever returned")
+    }
+}
+
+#[test]
+fn gives_up_when_osv_never_stops_paging() {
+    let result = find_vulnerabilities_with(&EndlessPages, &[package("paged", "1.0.0")]);
+
+    assert!(result.unwrap_err().contains("pages"));
 }

@@ -7,6 +7,8 @@ use std::time::Duration;
 
 /// OSV documents a batch limit of roughly 1000 queries per request.
 const MAX_BATCH_SIZE: usize = 1000;
+/// Upper bound on follow-up pages per audit, so a misbehaving server cannot loop forever.
+const MAX_PAGE_ROUNDS: usize = 50;
 
 #[derive(Deserialize)]
 struct BatchResponse {
@@ -17,6 +19,8 @@ struct BatchResponse {
 struct BatchResult {
     #[serde(default)]
     vulns: Vec<VulnRef>,
+    #[serde(default)]
+    next_page_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -24,15 +28,34 @@ struct VulnRef {
     id: String,
 }
 
-/// Parses an OSV `querybatch` response into one list of vulnerability IDs per query,
-/// in the same order as the queries were sent.
-pub fn parse_batch_response(json: &str) -> Result<Vec<Vec<String>>, String> {
+/// One query in a `querybatch` request. `page_token` asks for the page after the
+/// one that returned it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchQuery {
+    pub package: PackageVersion,
+    pub page_token: Option<String>,
+}
+
+/// One query's answer: the vulnerability IDs on this page and, when OSV has more
+/// for the same query, the token that fetches the next page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BatchPage {
+    pub ids: Vec<String>,
+    pub next_page_token: Option<String>,
+}
+
+/// Parses an OSV `querybatch` response into one page per query, in the same order
+/// as the queries were sent.
+pub fn parse_batch_response(json: &str) -> Result<Vec<BatchPage>, String> {
     let response: BatchResponse =
         serde_json::from_str(json).map_err(|err| format!("invalid OSV batch response: {}", err))?;
     Ok(response
         .results
         .into_iter()
-        .map(|result| result.vulns.into_iter().map(|vuln| vuln.id).collect())
+        .map(|result| BatchPage {
+            ids: result.vulns.into_iter().map(|vuln| vuln.id).collect(),
+            next_page_token: result.next_page_token.filter(|token| !token.is_empty()),
+        })
         .collect())
 }
 
@@ -164,7 +187,7 @@ pub struct Finding {
 }
 
 pub trait OsvFetcher {
-    fn query_batch(&self, packages: &[PackageVersion]) -> Result<Vec<Vec<String>>, String>;
+    fn query_batch(&self, queries: &[BatchQuery]) -> Result<Vec<BatchPage>, String>;
     fn fetch_vulnerability(&self, id: &str) -> Result<Vulnerability, String>;
 }
 
@@ -174,26 +197,51 @@ pub fn find_vulnerabilities_with<F: OsvFetcher>(
     fetcher: &F,
     packages: &[PackageVersion],
 ) -> Result<Vec<Finding>, String> {
-    let unique: Vec<PackageVersion> = packages
+    let mut pending: Vec<BatchQuery> = packages
         .iter()
         .cloned()
         .collect::<BTreeSet<_>>()
         .into_iter()
+        .map(|package| BatchQuery {
+            package,
+            page_token: None,
+        })
         .collect();
 
-    let mut matches: Vec<(PackageVersion, String)> = Vec::new();
-    for chunk in unique.chunks(MAX_BATCH_SIZE) {
-        let results = fetcher.query_batch(chunk)?;
-        if results.len() != chunk.len() {
+    // A set, because OSV may repeat an ID across the pages of one query.
+    let mut matches: BTreeSet<(PackageVersion, String)> = BTreeSet::new();
+    let mut rounds = 0;
+    while !pending.is_empty() {
+        rounds += 1;
+        if rounds > MAX_PAGE_ROUNDS {
             return Err(format!(
-                "OSV returned {} results for {} queries",
-                results.len(),
-                chunk.len()
+                "OSV kept returning more pages after {} rounds",
+                MAX_PAGE_ROUNDS
             ));
         }
-        for (package, ids) in chunk.iter().zip(results) {
-            matches.extend(ids.into_iter().map(|id| (package.clone(), id)));
+
+        // Only queries that came back with a token are asked again.
+        let mut next_round = Vec::new();
+        for chunk in pending.chunks(MAX_BATCH_SIZE) {
+            let pages = fetcher.query_batch(chunk)?;
+            if pages.len() != chunk.len() {
+                return Err(format!(
+                    "OSV returned {} results for {} queries",
+                    pages.len(),
+                    chunk.len()
+                ));
+            }
+            for (query, page) in chunk.iter().zip(pages) {
+                matches.extend(page.ids.into_iter().map(|id| (query.package.clone(), id)));
+                if let Some(token) = page.next_page_token {
+                    next_round.push(BatchQuery {
+                        package: query.package.clone(),
+                        page_token: Some(token),
+                    });
+                }
+            }
         }
+        pending = next_round;
     }
 
     let mut vulnerabilities: HashMap<String, Vulnerability> = HashMap::new();
@@ -255,14 +303,18 @@ impl OsvClient {
 }
 
 impl OsvFetcher for OsvClient {
-    fn query_batch(&self, packages: &[PackageVersion]) -> Result<Vec<Vec<String>>, String> {
-        let queries: Vec<_> = packages
+    fn query_batch(&self, queries: &[BatchQuery]) -> Result<Vec<BatchPage>, String> {
+        let queries: Vec<_> = queries
             .iter()
-            .map(|package| {
-                json!({
-                    "package": { "name": package.name, "ecosystem": "npm" },
-                    "version": package.version,
-                })
+            .map(|query| {
+                let mut body = json!({
+                    "package": { "name": query.package.name, "ecosystem": "npm" },
+                    "version": query.package.version,
+                });
+                if let Some(token) = &query.page_token {
+                    body["page_token"] = json!(token);
+                }
+                body
             })
             .collect();
         let url = format!("{}/v1/querybatch", self.base_url);
