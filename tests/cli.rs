@@ -873,7 +873,7 @@ fn audit_prints_a_summary_table_without_chains_by_default() {
 }
 
 #[test]
-fn audit_does_not_send_private_registry_packages_to_osv() {
+fn audit_sends_packages_resolved_through_a_proxy_registry_to_osv() {
     let dir = tempdir().unwrap();
     let path = dir.path().to_str().unwrap();
     write_package_lock(
@@ -888,9 +888,9 @@ fn audit_does_not_send_private_registry_packages_to_osv() {
                     "version": "1.0.0",
                     "resolved": "https://registry.npmjs.org/public-lib/-/public-lib-1.0.0.tgz"
                 },
-                "node_modules/secret-lib": {
+                "node_modules/mirrored-lib": {
                     "version": "1.0.0",
-                    "resolved": "https://npm.internal.example.com/secret-lib/-/secret-lib-1.0.0.tgz"
+                    "resolved": "https://npm.proxy.example.com/mirrored-lib/-/mirrored-lib-1.0.0.tgz"
                 }
             }
         }"#,
@@ -909,11 +909,43 @@ fn audit_does_not_send_private_registry_packages_to_osv() {
     assert!(
         requests
             .iter()
-            .all(|request| !request.contains("secret-lib"))
+            .any(|request| request.contains("mirrored-lib"))
     );
+    assert!(output.stderr.is_empty());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("found in 2 packages"));
+}
+
+#[test]
+fn audit_does_not_report_all_clear_when_no_packages_were_checked() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    write_package_lock(
+        dir.path(),
+        r#"{
+            "name": "test-project",
+            "version": "1.0.0",
+            "lockfileVersion": 3,
+            "packages": {
+                "": { "name": "test-project", "version": "1.0.0" },
+                "node_modules/@internal/lib": {
+                    "version": "1.0.0",
+                    "resolved": "https://registry.npmjs.org/@internal/lib/-/lib-1.0.0.tgz"
+                }
+            }
+        }"#,
+    );
+    let (osv_url, requests) = spawn_fake_osv(false);
+
+    let output = run_pharos_with_osv(
+        &["audit", "--path", path, "--exclude-scope", "@internal"],
+        &osv_url,
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("No known vulnerabilities"));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("1 package was not sent to OSV.dev"));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("found in 1 packages"));
+    assert!(stderr.contains("no packages were checked"));
+    assert!(requests.lock().unwrap().is_empty());
 }
 
 /// Fake OSV API that answers the first request with a 503 and later ones with an

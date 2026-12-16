@@ -7,15 +7,7 @@ fn node(name: &str, version: &str, locator: &str) -> DependencyNode {
         name: name.to_string(),
         version: version.to_string(),
         locator: locator.to_string(),
-        resolved: None,
         dependencies: Vec::new(),
-    }
-}
-
-fn resolved_node(name: &str, resolved: &str) -> DependencyNode {
-    DependencyNode {
-        resolved: Some(resolved.to_string()),
-        ..node(name, "1.0.0", &format!("node_modules/{}", name))
     }
 }
 
@@ -44,7 +36,7 @@ fn collects_registry_packages_and_skips_excluded_scopes_and_local_sources() {
         ],
     };
 
-    let packages = collect_audit_packages(&graph, &["@internal".to_string()]).packages;
+    let packages = collect_audit_packages(&graph, &["@internal".to_string()]);
 
     assert_eq!(
         packages,
@@ -58,11 +50,7 @@ fn excluded_scope_accepts_name_without_at_sign() {
         nodes: vec![node("@internal/ui", "1.0.0", "node_modules/@internal/ui")],
     };
 
-    assert!(
-        collect_audit_packages(&graph, &["internal".to_string()])
-            .packages
-            .is_empty()
-    );
+    assert!(collect_audit_packages(&graph, &["internal".to_string()]).is_empty());
 }
 
 fn vuln(id: &str, fixed: &str) -> crate::osv::Vulnerability {
@@ -108,41 +96,4 @@ fn groups_findings_by_package_and_uses_highest_fixed_version() {
     assert_eq!(groups[0].fixed.as_deref(), Some("6.14.0"));
     assert_eq!(groups[1].package, package("ws", "7.0.0"));
     assert_eq!(groups[1].fixed, None);
-}
-
-#[test]
-fn skips_packages_resolved_from_a_non_public_registry() {
-    let graph = DependencyGraph {
-        nodes: vec![
-            resolved_node(
-                "from-npm",
-                "https://registry.npmjs.org/from-npm/-/from-npm-1.0.0.tgz",
-            ),
-            resolved_node(
-                "from-yarn",
-                "https://registry.yarnpkg.com/from-yarn/-/from-yarn-1.0.0.tgz#abc",
-            ),
-            resolved_node(
-                "secret-lib",
-                "https://npm.internal.example.com/secret-lib/-/secret-lib-1.0.0.tgz",
-            ),
-            resolved_node(
-                "lookalike",
-                "https://registry.npmjs.org.evil.example/lookalike/-/lookalike-1.0.0.tgz",
-            ),
-            node("no-resolved", "1.0.0", "node_modules/no-resolved"),
-        ],
-    };
-
-    let collected = collect_audit_packages(&graph, &[]);
-
-    assert_eq!(
-        collected.packages,
-        vec![
-            package("from-npm", "1.0.0"),
-            package("from-yarn", "1.0.0"),
-            package("no-resolved", "1.0.0"),
-        ]
-    );
-    assert_eq!(collected.skipped_non_public, 2);
 }

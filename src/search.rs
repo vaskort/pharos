@@ -20,8 +20,6 @@ pub struct DependencyNode {
     pub name: String,
     pub version: String,
     pub locator: String,
-    /// URL the lockfile says the package was downloaded from, when it records one.
-    pub resolved: Option<String>,
     pub dependencies: Vec<DependencyEdge>,
 }
 

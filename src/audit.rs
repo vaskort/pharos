@@ -25,39 +25,17 @@ pub struct PackageFindings {
     pub fixed: Option<String>,
 }
 
-/// Registries whose packages are public, so their names are safe to send to OSV.
-/// `registry.yarnpkg.com` is Yarn's alias for the npm registry.
-const PUBLIC_REGISTRY_HOSTS: [&str; 2] = ["registry.npmjs.org", "registry.yarnpkg.com"];
-
-/// The packages of one lockfile graph that may be sent to OSV.
-#[derive(Debug, Default)]
-pub struct AuditPackages {
-    pub packages: Vec<PackageVersion>,
-    /// Packages left out because the lockfile resolves them from a non-public registry.
-    pub skipped_non_public: usize,
-}
-
-/// Whether `resolved` points at the public npm registry. A package with no
-/// recorded URL is treated as public, because npm can be configured to omit it.
-fn is_public_registry(resolved: Option<&str>) -> bool {
-    let Some(resolved) = resolved else {
-        return true;
-    };
-    let host = resolved
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .and_then(|rest| rest.split('/').next());
-    host.is_some_and(|host| PUBLIC_REGISTRY_HOSTS.contains(&host))
-}
-
 /// Returns the unique registry package versions in `graph` that are safe to send to OSV.
-pub fn collect_audit_packages(graph: &DependencyGraph, exclude_scopes: &[String]) -> AuditPackages {
+pub fn collect_audit_packages(
+    graph: &DependencyGraph,
+    exclude_scopes: &[String],
+) -> Vec<PackageVersion> {
     let scope_prefixes: Vec<String> = exclude_scopes
         .iter()
         .map(|scope| format!("@{}/", scope.trim_start_matches('@').trim_end_matches('/')))
         .collect();
 
-    let mut collected = AuditPackages::default();
+    let mut packages = Vec::new();
     for node in &graph.nodes {
         let excluded_scope = scope_prefixes
             .iter()
@@ -68,20 +46,16 @@ pub fn collect_audit_packages(graph: &DependencyGraph, exclude_scopes: &[String]
         if excluded_scope || local_source || Version::parse(&node.version).is_err() {
             continue;
         }
-        if !is_public_registry(node.resolved.as_deref()) {
-            collected.skipped_non_public += 1;
-            continue;
-        }
 
         let package = PackageVersion {
             name: node.name.clone(),
             version: node.version.clone(),
         };
-        if !collected.packages.contains(&package) {
-            collected.packages.push(package);
+        if !packages.contains(&package) {
+            packages.push(package);
         }
     }
-    collected
+    packages
 }
 
 /// Groups findings by package version, sorted by package name then version.

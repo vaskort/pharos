@@ -21,17 +21,12 @@ pub(crate) fn run(args: &AuditArgs) -> ! {
     }
 
     let mut packages = Vec::new();
-    let mut skipped_non_public = 0;
     let mut lockfile_errors = Vec::new();
     for (lockfile_type, path) in &lockfiles {
         let graph = parse_lockfile(path)
             .and_then(|content| parse_dependency_entries(lockfile_type, &content));
         match graph {
-            Ok(graph) => {
-                let collected = collect_audit_packages(&graph, &args.exclude_scopes);
-                packages.extend(collected.packages);
-                skipped_non_public += collected.skipped_non_public;
-            }
+            Ok(graph) => packages.extend(collect_audit_packages(&graph, &args.exclude_scopes)),
             Err(err) => lockfile_errors.push(LockfileReport {
                 path: path.display().to_string(),
                 lockfile_type: lockfile_type_name(lockfile_type),
@@ -46,22 +41,18 @@ pub(crate) fn run(args: &AuditArgs) -> ! {
         }
     }
 
-    if skipped_non_public > 0 {
-        // stderr keeps stdout (and --json) clean while making sure a clean result
-        // is never mistaken for "everything was checked".
+    // Nothing to send means nothing was audited, which must not look like a clean result.
+    // Unparsed lockfiles are reported below instead.
+    if packages.is_empty() && lockfile_errors.is_empty() {
         eprintln!(
-            "note: {} not sent to OSV.dev because the lockfile resolves {} from a non-public registry",
-            if skipped_non_public == 1 {
-                "1 package was".to_string()
+            "warning: no packages were checked: the lockfiles contain no registry packages{}",
+            if args.exclude_scopes.is_empty() {
+                ""
             } else {
-                format!("{} packages were", skipped_non_public)
-            },
-            if skipped_non_public == 1 {
-                "it"
-            } else {
-                "them"
+                " outside the excluded scopes"
             }
         );
+        std::process::exit(1);
     }
 
     let findings =
