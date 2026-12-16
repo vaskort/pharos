@@ -915,3 +915,55 @@ fn audit_does_not_send_private_registry_packages_to_osv() {
     assert!(stderr.contains("1 package was not sent to OSV.dev"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("found in 1 packages"));
 }
+
+/// Fake OSV API that answers the first request with a 503 and later ones with an
+/// empty result for a single query. Returns its URL and a request counter.
+fn spawn_flaky_osv() -> (String, std::sync::Arc<std::sync::Mutex<usize>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let count = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let seen = count.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let _ = read_http_request(&mut stream);
+            let request_number = {
+                let mut seen = seen.lock().unwrap();
+                *seen += 1;
+                *seen
+            };
+            let (status, body) = if request_number == 1 {
+                ("503 Service Unavailable", "{}")
+            } else {
+                ("200 OK", r#"{"results":[{}]}"#)
+            };
+            let response = format!(
+                "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                status,
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    (address, count)
+}
+
+#[test]
+fn retries_osv_after_a_server_error() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    let (osv_url, count) = spawn_flaky_osv();
+
+    let output = run_pharos_with_osv(
+        &["trace", "pkg-b@2.0.0", "--path", path, "--no-registry"],
+        &osv_url,
+    );
+
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("no known advisories for pkg-b@2.0.0"));
+    assert!(!stderr.contains("OSV lookup failed"));
+    assert_eq!(*count.lock().unwrap(), 2);
+}

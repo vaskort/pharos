@@ -277,3 +277,52 @@ fn gives_up_when_osv_never_stops_paging() {
 
     assert!(result.unwrap_err().contains("pages"));
 }
+
+mod retry {
+    use super::*;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    #[test]
+    fn retries_transient_failures_until_one_succeeds() {
+        let calls = Cell::new(0);
+
+        let result = with_retries(Duration::ZERO, || {
+            calls.set(calls.get() + 1);
+            if calls.get() < 3 {
+                Err(SendError::Transient("timed out".to_string()))
+            } else {
+                Ok("body")
+            }
+        });
+
+        assert_eq!(result, Ok("body"));
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn gives_up_after_the_last_attempt() {
+        let calls = Cell::new(0);
+
+        let result: Result<(), String> = with_retries(Duration::ZERO, || {
+            calls.set(calls.get() + 1);
+            Err(SendError::Transient("503".to_string()))
+        });
+
+        assert_eq!(result, Err("503".to_string()));
+        assert_eq!(calls.get(), MAX_ATTEMPTS);
+    }
+
+    #[test]
+    fn does_not_retry_permanent_failures() {
+        let calls = Cell::new(0);
+
+        let result: Result<(), String> = with_retries(Duration::ZERO, || {
+            calls.set(calls.get() + 1);
+            Err(SendError::Permanent("400".to_string()))
+        });
+
+        assert_eq!(result, Err("400".to_string()));
+        assert_eq!(calls.get(), 1);
+    }
+}

@@ -28,6 +28,42 @@ struct VulnRef {
     id: String,
 }
 
+/// Attempts per OSV request, the first try included.
+const MAX_ATTEMPTS: usize = 3;
+/// Pause before the first retry; it doubles for each retry after that.
+const RETRY_DELAY: Duration = Duration::from_millis(500);
+
+/// Why a request failed, split by whether trying again could help.
+#[derive(Debug, PartialEq, Eq)]
+enum SendError {
+    /// Timeouts and 5xx responses: the same request may succeed shortly.
+    Transient(String),
+    /// Everything else, such as a 4xx response or a refused connection.
+    Permanent(String),
+}
+
+/// Runs `attempt` until it succeeds, fails permanently, or `MAX_ATTEMPTS` is
+/// reached, sleeping `first_delay`, then twice that, and so on between tries.
+fn with_retries<T>(
+    first_delay: Duration,
+    mut attempt: impl FnMut() -> Result<T, SendError>,
+) -> Result<T, String> {
+    let mut delay = first_delay;
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        match attempt() {
+            Ok(value) => return Ok(value),
+            Err(SendError::Permanent(message)) => return Err(message),
+            Err(SendError::Transient(message)) if attempts >= MAX_ATTEMPTS => return Err(message),
+            Err(SendError::Transient(_)) => {
+                std::thread::sleep(delay);
+                delay *= 2;
+            }
+        }
+    }
+}
+
 /// One query in a `querybatch` request. `page_token` asks for the page after the
 /// one that returned it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -292,13 +328,35 @@ impl OsvClient {
     }
 
     fn send(&self, request: reqwest::blocking::RequestBuilder) -> Result<String, String> {
-        request
-            .send()
-            .map_err(|err| format!("OSV request failed: {}", err))?
-            .error_for_status()
-            .map_err(|err| format!("OSV returned an error: {}", err))?
+        with_retries(RETRY_DELAY, || {
+            // A builder is consumed by `send`, so each attempt needs its own copy.
+            let request = request.try_clone().ok_or_else(|| {
+                SendError::Permanent("OSV request could not be repeated".to_string())
+            })?;
+            Self::send_once(request)
+        })
+    }
+
+    fn send_once(request: reqwest::blocking::RequestBuilder) -> Result<String, SendError> {
+        let response = request.send().map_err(|err| {
+            let message = format!("OSV request failed: {}", err);
+            if err.is_timeout() {
+                SendError::Transient(message)
+            } else {
+                SendError::Permanent(message)
+            }
+        })?;
+        let response = response.error_for_status().map_err(|err| {
+            let message = format!("OSV returned an error: {}", err);
+            if err.status().is_some_and(|status| status.is_server_error()) {
+                SendError::Transient(message)
+            } else {
+                SendError::Permanent(message)
+            }
+        })?;
+        response
             .text()
-            .map_err(|err| format!("failed to read OSV response: {}", err))
+            .map_err(|err| SendError::Permanent(format!("failed to read OSV response: {}", err)))
     }
 }
 
