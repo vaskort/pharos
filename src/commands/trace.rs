@@ -1,7 +1,7 @@
 use crate::TraceArgs;
 use crate::analyze::{analyze_lockfile, safe_range_for, vulnerability_reports};
 use crate::audit::{PackageFindings, group_findings};
-use crate::lockfile::find_lockfiles;
+use crate::lockfile::{find_lockfiles, no_lockfiles_message};
 use crate::osv::{OsvClient, PackageVersion, find_vulnerabilities_with};
 use crate::registry::RegistryCache;
 use crate::remediation::SafeRange;
@@ -76,7 +76,7 @@ pub(crate) fn run(args: &TraceArgs) {
 
     let lockfiles = find_lockfiles(&scan.path, scan.recursive);
     if lockfiles.is_empty() {
-        eprintln!("No lockfiles found in {}", scan.path);
+        eprintln!("{}", no_lockfiles_message(&scan.path, scan.recursive));
         std::process::exit(2);
     }
 

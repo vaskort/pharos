@@ -1,6 +1,8 @@
 use crate::analyze::{audit_package, lockfile_type_name};
 use crate::audit::{collect_audit_packages, group_findings};
-use crate::lockfile::{find_lockfiles, parse_dependency_entries, parse_lockfile};
+use crate::lockfile::{
+    find_lockfiles, no_lockfiles_message, parse_dependency_entries, parse_lockfile,
+};
 use crate::osv::{OsvClient, find_vulnerabilities_with};
 use crate::registry::RegistryCache;
 use crate::render::audit_table::render_audit_table;
@@ -16,7 +18,7 @@ pub(crate) fn run(args: &AuditArgs) -> ! {
     let scan = &args.scan;
     let lockfiles = find_lockfiles(&scan.path, scan.recursive);
     if lockfiles.is_empty() {
-        eprintln!("No lockfiles found in {}", scan.path);
+        eprintln!("{}", no_lockfiles_message(&scan.path, scan.recursive));
         std::process::exit(2);
     }
 

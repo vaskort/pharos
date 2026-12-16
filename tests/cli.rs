@@ -112,6 +112,23 @@ fn exits_with_error_when_no_lockfiles_are_found() {
 }
 
 #[test]
+fn says_when_only_an_unsupported_lockfile_is_found() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    fs::write(
+        dir.path().join("pnpm-lock.yaml"),
+        "lockfileVersion: '9.0'\n",
+    )
+    .unwrap();
+
+    let output = run_pharos(&["audit", "--path", path]);
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("pnpm-lock.yaml is not supported yet"));
+}
+
+#[test]
 fn reports_missing_package_in_yarn_lockfile() {
     let dir = tempdir().unwrap();
     let path = dir.path().to_str().unwrap();
