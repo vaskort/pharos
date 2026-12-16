@@ -171,7 +171,7 @@ If nothing is left to check, `audit` prints a warning and exits with `1`; it doe
 | Code | Meaning |
 |------|---------|
 | `0` | Success; for `audit`, no known vulnerabilities |
-| `1` | Invalid input, OSV.dev unreachable, or (for `audit`) a lockfile could not be parsed |
+| `1` | Invalid input, OSV.dev unreachable, or (for `audit`) a lockfile could not be parsed or no package was left to check |
 | `2` | Usage error or no lockfiles found |
 | `3` | `audit` found at least one vulnerable package |
 

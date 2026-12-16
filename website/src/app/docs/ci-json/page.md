@@ -31,6 +31,18 @@ The top-level report includes the target package and a list of lockfile results:
 
 When `trace` finds advisories on OSV.dev, the report also has a top-level `vulnerabilities` array (`id`, `aliases`, `summary`, `severity`, `fixed`) and `package.fixed_range` is filled from them. The array is omitted when the lookup is skipped with `--fixed` or `--no-osv`, or when nothing is found.
 
+## Audit reports
+
+```bash
+pharos audit --path ./my-app --json
+```
+
+The audit report has `schema_version`, `source` (`osv.dev`) and a `findings` array. Each finding has the `package`, its `vulnerabilities` and the same `lockfiles` list as a trace report. Lockfiles that could not be parsed are listed in `lockfile_errors`, which is omitted when empty.
+
+A vulnerability carries `"malicious": true` when OSV.dev records the package itself as malware (a `MAL-` advisory). The field is omitted otherwise. Treat it as "remove the package", not "upgrade".
+
+`--details` does not change JSON output. The process exits with `3` when there are findings, so a CI step can fail on the exit code and still keep the report.
+
 ## Status values
 
 `status` is one of:
