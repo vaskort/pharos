@@ -16,6 +16,7 @@ categories = ["command-line-utilities", "development-tools"]
 [dependencies]
 clap = { version = "4.5.54", features = ["derive"] }
 colored = "3.1.1"
+comfy-table = "8.0.1"
 ignore = "0.4.25"
 node-semver = "2.2.0"
 reqwest = { version = "0.13.1", features = ["blocking", "json"] }

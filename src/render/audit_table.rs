@@ -1,42 +1,38 @@
-use crate::remediation::{DependencyOwner, RemediationStatus};
-use crate::report::{AuditFinding, VulnerabilityReport};
-use colored::Colorize;
+use crate::remediation::{ActionKind, DependencyOwner, RemediationAction};
+use crate::report::{AuditFinding, ChainReport, VulnerabilityReport};
+use comfy_table::presets::UTF8_FULL;
+use comfy_table::{Attribute, Cell, Color, ContentArrangement, Table};
+use node_semver::Version;
+use std::collections::BTreeMap;
 
-const HEADERS: [&str; 6] = [
-    "Severity",
-    "Package",
-    "Advisories",
-    "Owner",
-    "Fix",
-    "Status",
-];
-const COLUMN_GAP: &str = "  ";
-const EMPTY_CELL: &str = "—";
-/// Advisory IDs and owners shown per row before the rest is summarised as `+N`.
-const MAX_LISTED: usize = 2;
+const HEADERS: [&str; 4] = ["Severity", "Package", "Advisories", "Fix, per owner"];
+const LEGEND: &str =
+    "↑ an owner update pulls in the fix · ↻ a lockfile refresh is enough · ✗ needs an override";
+/// Advisory IDs and owners listed per row. A longer list shows one fewer and a summary line.
+const MAX_LISTED: usize = 3;
 
-/// One line of the audit summary: the cells for a single vulnerable package version.
+/// One row of the audit summary: the cell lines for a single vulnerable package version.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct AuditRow {
     pub(crate) severity: String,
-    pub(crate) package: String,
-    pub(crate) advisories: String,
-    pub(crate) owner: String,
-    pub(crate) fix: String,
-    pub(crate) status: String,
+    /// `name@version`, then the safe range.
+    pub(crate) package: Vec<String>,
+    pub(crate) advisories: Vec<String>,
+    /// What each `package.json` owner has to do, least invasive first.
+    pub(crate) fixes: Vec<String>,
 }
 
-impl AuditRow {
-    fn cells(&self) -> [&str; 6] {
-        [
-            &self.severity,
-            &self.package,
-            &self.advisories,
-            &self.owner,
-            &self.fix,
-            &self.status,
-        ]
-    }
+/// How an owner can get rid of the vulnerable version, ordered from least to most invasive.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum OwnerFix {
+    /// The owner's range already allows the safe version.
+    Refresh,
+    /// Updating the owner (or the package itself, when declared directly) pulls in the fix.
+    Update { target: Version, major: bool },
+    /// No owner release fixes it.
+    Override,
+    /// Pharos found nothing to suggest.
+    Unknown,
 }
 
 /// Lower ranks sort first. Unknown or missing severities sort last.
@@ -60,24 +56,20 @@ fn highest_severity(vulnerabilities: &[VulnerabilityReport]) -> String {
         .to_string()
 }
 
-/// Joins the first `MAX_LISTED` items and summarises the rest as `+N`.
-fn shortened_list(items: &[String]) -> String {
-    if items.is_empty() {
-        return EMPTY_CELL.to_string();
+/// Keeps a list to `MAX_LISTED` lines, replacing the tail with a count of what is hidden.
+fn capped(mut items: Vec<String>, hidden_label: &str) -> Vec<String> {
+    if items.len() > MAX_LISTED {
+        let hidden = items.len() - (MAX_LISTED - 1);
+        items.truncate(MAX_LISTED - 1);
+        items.push(format!("and {} more{}", hidden, hidden_label));
     }
-    let listed = items
-        .iter()
-        .take(MAX_LISTED)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    match items.len().saturating_sub(MAX_LISTED) {
-        0 => listed,
-        hidden => format!("{} +{}", listed, hidden),
-    }
+    items
 }
 
-fn owner_label(owner: &DependencyOwner) -> String {
+fn owner_label(owner: Option<&DependencyOwner>) -> String {
+    let Some(owner) = owner else {
+        return "not in package.json".to_string();
+    };
     let section = match owner.dependency_type.as_str() {
         "dependencies" => "deps",
         "devDependencies" => "dev",
@@ -88,9 +80,94 @@ fn owner_label(owner: &DependencyOwner) -> String {
     format!("{} ({})", owner.name, section)
 }
 
-fn push_unique(items: &mut Vec<String>, item: String) {
-    if !items.contains(&item) {
-        items.push(item);
+/// Whether going from `current` to `target` is a breaking step under semver:
+/// a new major version, or a new minor version while still on `0.x`.
+fn crosses_major(current: Option<&str>, target: &Version) -> bool {
+    let Some(current) = current.and_then(|version| Version::parse(version).ok()) else {
+        return false;
+    };
+    current.major != target.major || (current.major == 0 && current.minor != target.minor)
+}
+
+fn update_fix(action: &RemediationAction) -> OwnerFix {
+    match Version::parse(&action.target_version) {
+        Ok(target) => OwnerFix::Update {
+            major: crosses_major(action.current_version.as_deref(), &target),
+            target,
+        },
+        Err(_) => OwnerFix::Unknown,
+    }
+}
+
+/// The fix one chain needs. An override is only reported when a lockfile refresh
+/// would not do, because the refresh changes nothing in `package.json`.
+fn chain_fix(chain: &ChainReport) -> OwnerFix {
+    let remediation = &chain.remediation;
+    match &remediation.primary_action {
+        Some(action) => match action.kind {
+            ActionKind::DirectUpdate | ActionKind::OwnerUpdate => update_fix(action),
+            ActionKind::LockfileRefresh => OwnerFix::Refresh,
+            ActionKind::Override => {
+                let refreshable = remediation
+                    .alternatives
+                    .iter()
+                    .any(|alternative| alternative.kind == ActionKind::LockfileRefresh);
+                if refreshable {
+                    OwnerFix::Refresh
+                } else {
+                    OwnerFix::Override
+                }
+            }
+        },
+        None => OwnerFix::Unknown,
+    }
+}
+
+fn fix_line(owner: &str, fix: &OwnerFix) -> String {
+    match fix {
+        OwnerFix::Refresh => format!("↻ {}: refresh lockfile", owner),
+        OwnerFix::Update { target, major } => format!(
+            "↑ {}: update to >= {}{}",
+            owner,
+            target,
+            if *major { " (major)" } else { "" }
+        ),
+        OwnerFix::Override => format!("✗ {}: override needed", owner),
+        OwnerFix::Unknown => format!("? {}: no fix found", owner),
+    }
+}
+
+/// One line per owner. An owner with several chains gets the most invasive fix any
+/// of them needs, since the lighter one would leave the vulnerable version installed.
+fn owner_fixes(finding: &AuditFinding) -> Vec<String> {
+    let mut by_owner: BTreeMap<String, OwnerFix> = BTreeMap::new();
+    for chain in finding.lockfiles.iter().flat_map(|report| &report.chains) {
+        let fix = chain_fix(chain);
+        by_owner
+            .entry(owner_label(chain.owner.as_ref()))
+            .and_modify(|current| {
+                if fix > *current {
+                    *current = fix.clone();
+                }
+            })
+            .or_insert(fix);
+    }
+
+    let mut fixes: Vec<(String, OwnerFix)> = by_owner.into_iter().collect();
+    fixes.sort_by_key(|(owner, fix)| (fix_rank(fix), owner.clone()));
+    fixes
+        .iter()
+        .map(|(owner, fix)| fix_line(owner, fix))
+        .collect()
+}
+
+/// Display order: fixes that avoid an override come first.
+fn fix_rank(fix: &OwnerFix) -> u8 {
+    match fix {
+        OwnerFix::Update { .. } => 0,
+        OwnerFix::Refresh => 1,
+        OwnerFix::Override => 2,
+        OwnerFix::Unknown => 3,
     }
 }
 
@@ -99,41 +176,12 @@ fn audit_row(finding: &AuditFinding) -> AuditRow {
         .vulnerabilities
         .iter()
         .any(|vulnerability| vulnerability.malicious);
-    let mut owners = Vec::new();
-    let mut fixes = Vec::new();
-    let mut statuses = Vec::new();
-    for chain in finding.lockfiles.iter().flat_map(|report| &report.chains) {
-        if let Some(owner) = &chain.owner {
-            push_unique(&mut owners, owner_label(owner));
-        }
-        if let Some(action) = &chain.remediation.primary_action {
-            push_unique(
-                &mut fixes,
-                format!(
-                    "{} {} >= {}",
-                    action.kind.label(),
-                    action.package,
-                    action.target_version
-                ),
-            );
-            push_unique(&mut statuses, action.verification.label().to_string());
-        }
-    }
-
-    // Malware is removed, not upgraded, so it overrides whatever the chains suggest.
-    let fix = match fixes.as_slice() {
-        _ if malicious => "remove package".to_string(),
-        [] => EMPTY_CELL.to_string(),
-        [fix] => fix.clone(),
-        fixes => format!("{} options (see --details)", fixes.len()),
-    };
-    let status = match statuses.as_slice() {
+    let safe = match &finding.package.fixed_range {
         _ if malicious => "malware".to_string(),
-        [] => RemediationStatus::Unavailable.label().to_string(),
-        [status] => status.clone(),
-        _ => "mixed".to_string(),
+        Some(range) => format!("safe: {}", range),
+        None => "no fix published".to_string(),
     };
-    let advisories: Vec<String> = finding
+    let advisories = finding
         .vulnerabilities
         .iter()
         .map(|vulnerability| vulnerability.id.clone())
@@ -145,11 +193,17 @@ fn audit_row(finding: &AuditFinding) -> AuditRow {
         } else {
             highest_severity(&finding.vulnerabilities)
         },
-        package: format!("{}@{}", finding.package.name, finding.package.version),
-        advisories: shortened_list(&advisories),
-        owner: shortened_list(&owners),
-        fix,
-        status,
+        package: vec![
+            format!("{}@{}", finding.package.name, finding.package.version),
+            safe,
+        ],
+        advisories: capped(advisories, ""),
+        // Malware is removed, not upgraded, so it overrides whatever the chains suggest.
+        fixes: if malicious {
+            vec!["✗ remove the package".to_string()]
+        } else {
+            capped(owner_fixes(finding), " owners")
+        },
     }
 }
 
@@ -162,38 +216,34 @@ pub(crate) fn audit_rows(findings: &[AuditFinding]) -> Vec<AuditRow> {
     rows
 }
 
-fn paint_severity(padded: &str) -> String {
-    match padded.trim_end() {
-        "CRITICAL" => padded.red().bold().to_string(),
-        "HIGH" => padded.red().to_string(),
-        "MODERATE" => padded.yellow().to_string(),
-        "LOW" => padded.to_string(),
-        _ => padded.dimmed().to_string(),
+fn severity_cell(severity: &str) -> Cell {
+    let cell = Cell::new(severity);
+    match severity {
+        "CRITICAL" => cell.fg(Color::Red).add_attribute(Attribute::Bold),
+        "HIGH" => cell.fg(Color::Red),
+        "MODERATE" => cell.fg(Color::Yellow),
+        "LOW" => cell,
+        _ => cell.add_attribute(Attribute::Dim),
     }
 }
 
-/// Pads every cell but the last to its column width. Widths count characters, not
-/// bytes, so the `—` placeholder stays aligned. Colour is applied after padding
-/// because escape codes would otherwise count towards the width.
-fn render_line(cells: [&str; 6], widths: &[usize; 6], paint_first: bool) -> String {
-    let last = cells.len() - 1;
-    cells
+/// Wraps each advisory ID in `table` in a terminal hyperlink (OSC 8) to its OSV.dev
+/// page. Done on the rendered text so the escape codes cannot upset column widths.
+pub(crate) fn link_advisories(table: &str, findings: &[AuditFinding]) -> String {
+    let mut ids: Vec<&str> = findings
         .iter()
-        .enumerate()
-        .map(|(index, cell)| {
-            let padded = if index == last {
-                cell.to_string()
-            } else {
-                format!("{:<width$}", cell, width = widths[index])
-            };
-            if index == 0 && paint_first {
-                paint_severity(&padded)
-            } else {
-                padded
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(COLUMN_GAP)
+        .flat_map(|finding| &finding.vulnerabilities)
+        .map(|vulnerability| vulnerability.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+
+    ids.iter().fold(table.to_string(), |linked, id| {
+        linked.replace(
+            id,
+            &format!("\u{1b}]8;;https://osv.dev/vulnerability/{id}\u{1b}\\{id}\u{1b}]8;;\u{1b}\\"),
+        )
+    })
 }
 
 fn count(number: usize, singular: &str, plural: &str) -> String {
@@ -203,19 +253,20 @@ fn count(number: usize, singular: &str, plural: &str) -> String {
 /// Renders the `pharos audit` summary: one row per vulnerable package version,
 /// followed by totals and a pointer to the detailed views.
 pub(crate) fn render_audit_table(findings: &[AuditFinding]) -> String {
-    let rows = audit_rows(findings);
-    let mut widths = HEADERS.map(|header| header.chars().count());
-    for row in &rows {
-        for (width, cell) in widths.iter_mut().zip(row.cells()) {
-            *width = (*width).max(cell.chars().count());
-        }
+    let mut table = Table::new();
+    table
+        .load_style(UTF8_FULL.with_solid_inner_borders())
+        .set_content_arrangement(ContentArrangement::Dynamic)
+        .set_header(HEADERS);
+    for row in audit_rows(findings) {
+        table.add_row(vec![
+            severity_cell(&row.severity),
+            Cell::new(row.package.join("\n")),
+            Cell::new(row.advisories.join("\n")),
+            Cell::new(row.fixes.join("\n")),
+        ]);
     }
-
-    let mut lines = vec![render_line(HEADERS, &widths, false)];
-    lines.extend(
-        rows.iter()
-            .map(|row| render_line(row.cells(), &widths, true)),
-    );
+    let mut lines = vec![table.to_string()];
 
     let advisories: usize = findings
         .iter()
@@ -230,6 +281,7 @@ pub(crate) fn render_audit_table(findings: &[AuditFinding]) -> String {
     lockfiles.dedup();
 
     lines.push(String::new());
+    lines.push(LEGEND.to_string());
     lines.push(format!(
         "{} · {} · {}",
         count(findings.len(), "vulnerable package", "vulnerable packages"),

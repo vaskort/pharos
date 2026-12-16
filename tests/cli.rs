@@ -871,9 +871,9 @@ fn audit_prints_a_summary_table_without_chains_by_default() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let header = stdout
         .lines()
-        .find(|line| line.starts_with("Severity"))
+        .find(|line| line.starts_with("│ Severity"))
         .expect("table header is printed");
-    for column in ["Package", "Advisories", "Owner", "Fix", "Status"] {
+    for column in ["Package", "Advisories", "Fix, per owner"] {
         assert!(header.contains(column));
     }
     let row = stdout
@@ -883,6 +883,8 @@ fn audit_prints_a_summary_table_without_chains_by_default() {
     assert!(row.contains("HIGH"));
     assert!(row.contains("GHSA-test-pkgb"));
     assert!(row.contains("pkg-a (deps)"));
+    assert!(stdout.starts_with("\n┌"));
+    assert!(!stdout.contains('\u{1b}'), "no escape codes when piped");
     assert!(stdout.contains("1 vulnerable package · 1 advisory · 1 lockfile"));
     assert!(stdout.contains("--details"));
     assert!(!stdout.contains("── Chain 1 ──"));

@@ -13,7 +13,7 @@ A Rust CLI that traces vulnerable JavaScript dependencies and suggests upgrade p
 - `src/report.rs` - Report structs shared by analysis, renderers and JSON output
 - `src/render/trace_text.rs` - Per-lockfile chain view (trace, and `audit --details`)
 - `src/render/audit_text.rs` - Advisory headline and list (`print_advisories()`) plus the per-finding detail view
-- `src/render/audit_table.rs` - Audit summary table: `audit_rows()` builds rows, `render_audit_table()` formats them
+- `src/render/audit_table.rs` - Audit summary table: `audit_rows()` builds rows, `render_audit_table()` draws them with `comfy-table`, `link_advisories()` adds terminal hyperlinks
 - `src/remediation.rs` - Remediation planning (verified vs candidate actions)
 - `src/lockfile.rs` - Lockfile discovery and file loading
 - `src/manifest.rs` - `package.json` dependency ownership parsing
@@ -34,6 +34,7 @@ A Rust CLI that traces vulnerable JavaScript dependencies and suggests upgrade p
 - `serde` / `serde_json` - Registry response deserialization and JSON parsing support
 - `semver` - Version comparison for upgrade recommendations
 - `colored` - CLI output styling
+- `comfy-table` - Bordered, width-aware audit table
 
 ## Implementation Details
 
@@ -94,11 +95,11 @@ Uses `ignore::WalkBuilder` to walk project paths:
 - `no_lockfiles_message()` names an unsupported lockfile (`pnpm-lock.yaml`, `bun.lock`, `bun.lockb`) when that is all a scan found
 - `find_vulnerabilities_with()` dedupes packages, batches OSV queries (≤1000), follows `next_page_token` for only the queries that returned one (`BatchQuery` / `BatchPage`, capped at `MAX_PAGE_ROUNDS`), fetches each advisory once and drops withdrawn ones
 - `OsvClient::send()` retries timeouts and 5xx responses with doubling backoff (`with_retries()`, `MAX_ATTEMPTS`); 4xx and refused connections fail at once
-- `MAL-` advisories (`Vulnerability::is_malicious()`) set `VulnerabilityReport::malicious`; the table shows `remove package` / `malware` and ranks them as CRITICAL
+- `MAL-` advisories (`Vulnerability::is_malicious()`) set `VulnerabilityReport::malicious`; the table shows `remove the package` / `malware` and ranks them as CRITICAL
 - `fixed_version_for()` picks the `fixed` event of the range containing the installed version (not the first fix in the record)
 - `group_findings()` merges advisories per package version; the safe range is the highest fix, or none if any advisory is unfixed
 - Each group reuses `analyze_lockfile()`, so chains, ownership and remediation match `trace`
-- Text output is a summary table (`render_audit_table()`), one row per package version sorted by highest severity; `--details` appends the per-finding chain view. `--json` is unaffected by `--details`
+- Text output is a bordered summary table (`render_audit_table()`), one row per package version sorted by highest severity, sized to the terminal. The `Fix, per owner` cell has one line per `package.json` owner (`OwnerFix`): `↑` update, `↻` lockfile refresh (preferred over an override when available), `✗` override, `?` unknown; an owner with several chains gets the most invasive one. Lists are capped at `MAX_LISTED` lines. Advisory IDs become OSC 8 links to osv.dev only when stdout is a terminal; `--details` appends the per-finding chain view. `--json` is unaffected by `--details`
 - `PHAROS_OSV_URL` overrides the OSV endpoint (used by CLI tests' fake server)
 - Exit codes: `0` clean, `1` errors (incl. unparsed lockfile in audit), `2` usage/no lockfiles, `3` vulnerabilities found
 

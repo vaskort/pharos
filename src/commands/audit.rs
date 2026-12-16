@@ -5,12 +5,13 @@ use crate::lockfile::{
 };
 use crate::osv::{OsvClient, find_vulnerabilities_with};
 use crate::registry::RegistryCache;
-use crate::render::audit_table::render_audit_table;
+use crate::render::audit_table::{link_advisories, render_audit_table};
 use crate::render::audit_text::print_audit_finding;
 use crate::render::trace_text::print_lockfile_report;
 use crate::report::{AuditFinding, AuditReport, LockfileReport, LockfileStatus};
 use crate::{AuditArgs, EXIT_VULNERABILITIES_FOUND};
 use colored::Colorize;
+use std::io::IsTerminal;
 
 /// Runs `pharos audit`: finds vulnerable packages via OSV.dev, then traces each one
 /// with the same analysis as the single-package mode. Never returns.
@@ -92,7 +93,13 @@ pub(crate) fn run(args: &AuditArgs) -> ! {
 
     if !scan.json {
         if !audit_findings.is_empty() {
-            println!("\n{}", render_audit_table(&audit_findings));
+            let table = render_audit_table(&audit_findings);
+            // Hyperlink escape codes are only useful, and only safe, on a terminal.
+            if std::io::stdout().is_terminal() {
+                println!("\n{}", link_advisories(&table, &audit_findings));
+            } else {
+                println!("\n{}", table);
+            }
         }
         if args.details {
             for finding in &audit_findings {

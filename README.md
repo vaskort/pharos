@@ -126,18 +126,34 @@ pharos audit --exclude-scope @mycompany   # keep private package names private
 The default output is one row per vulnerable package version, most severe first:
 
 ```text
-Severity  Package         Advisories                Owner           Fix                           Status
-CRITICAL  minimist@1.2.5  GHSA-xvch-5gv4-984h       mkdirp (deps)   owner update mkdirp >= 0.5.6  semver verified
-HIGH      qs@6.13.0       GHSA-aaaa-bbbb-cccc +1    express (deps)  2 options (see --details)     semver verified
-MODERATE  foo@1.0.0       GHSA-dddd-eeee-ffff       —               override foo >= 1.0.3         candidate
+┌──────────┬──────────────────┬─────────────────────┬──────────────────────────────────────────────┐
+│ Severity │ Package          │ Advisories          │ Fix, per owner                               │
+╞══════════╪══════════════════╪═════════════════════╪══════════════════════════════════════════════╡
+│ CRITICAL │ minimist@1.2.5   │ GHSA-xvch-5gv4-984h │ ↑ mkdirp (deps): update to >= 0.5.6          │
+│          │ safe: >=1.2.6    │                     │                                              │
+├──────────┼──────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│ HIGH     │ qs@6.13.0        │ GHSA-aaaa-bbbb-cccc │ ↑ express (deps): update to >= 5.0.1 (major) │
+│          │ safe: >=6.14.1   │ GHSA-dddd-eeee-ffff │ ↻ karma (dev): refresh lockfile              │
+│          │                  │                     │ ✗ supertest (dev): override needed           │
+├──────────┼──────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│ MODERATE │ foo@1.0.0        │ GHSA-gggg-hhhh-iiii │ ? not in package.json: no fix found          │
+│          │ no fix published │                     │                                              │
+└──────────┴──────────────────┴─────────────────────┴──────────────────────────────────────────────┘
 
+↑ an owner update pulls in the fix · ↻ a lockfile refresh is enough · ✗ needs an override
 3 vulnerable packages · 4 advisories · 2 lockfiles
 Run `pharos-cli trace <pkg>@<version>` for chains, or re-run with --details.
 ```
 
-- **Owner** is the `package.json` dependency that brings the package in.
-- **Fix** is the recommended change. When different chains need different changes, the row counts the options and `--details` lists them.
-- **Status** says whether the fix was verified against the safe range (`semver verified`), is only a suggestion (`candidate`), or could not be worked out (`unavailable`).
+- **Package** shows the installed version and the range that is safe (`no fix published` if there is none).
+- **Advisories** lists up to three IDs. In a terminal that supports links, each ID opens its OSV.dev page.
+- **Fix, per owner** has one line for each `package.json` dependency that brings the package in:
+  - `↑` updating that dependency pulls in a safe version; `(major)` marks a breaking version step
+  - `↻` its version range already allows a safe version, so refreshing the lockfile is enough
+  - `✗` no release of that dependency fixes it, so an override or resolution is needed
+  - `?` Pharos could not work out a fix
+
+Long lists end with `and N more`; use `--details` or `pharos trace` for the full picture. The table fits itself to the terminal width.
 
 It accepts `--path`, `--recursive`, `--json` and `--no-registry`, plus:
 
@@ -163,7 +179,7 @@ If nothing is left to check, `audit` prints a warning and exits with `1`; it doe
 - Advisories that exist only in a commercial database (for example Snyk-only entries) or in a private feed are not covered.
 - A new CVE can take hours to days to appear in OSV.dev.
 - Withdrawn advisories are ignored.
-- Malicious-package records (`MAL-`) are reported as "remove package", since upgrading malware is not a fix.
+- Malicious-package records (`MAL-`) are reported as "remove the package", since upgrading malware is not a fix.
 - Requests are retried on timeouts and server errors, and paged results are followed, so a slow or busy OSV.dev does not silently drop advisories.
 
 ### Exit codes

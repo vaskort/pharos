@@ -15,6 +15,28 @@ pharos audit [options]
 
 `audit` reads every lockfile, asks [OSV.dev](https://osv.dev) which installed versions are vulnerable, and prints one table row per vulnerable package version.
 
+```text
+┌──────────┬──────────────────┬─────────────────────┬──────────────────────────────────────────────┐
+│ Severity │ Package          │ Advisories          │ Fix, per owner                               │
+╞══════════╪══════════════════╪═════════════════════╪══════════════════════════════════════════════╡
+│ CRITICAL │ minimist@1.2.5   │ GHSA-xvch-5gv4-984h │ ↑ mkdirp (deps): update to >= 0.5.6          │
+│          │ safe: >=1.2.6    │                     │                                              │
+├──────────┼──────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│ HIGH     │ qs@6.13.0        │ GHSA-aaaa-bbbb-cccc │ ↑ express (deps): update to >= 5.0.1 (major) │
+│          │ safe: >=6.14.1   │ GHSA-dddd-eeee-ffff │ ↻ karma (dev): refresh lockfile              │
+│          │                  │                     │ ✗ supertest (dev): override needed           │
+├──────────┼──────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│ MODERATE │ foo@1.0.0        │ GHSA-gggg-hhhh-iiii │ ? not in package.json: no fix found          │
+│          │ no fix published │                     │                                              │
+└──────────┴──────────────────┴─────────────────────┴──────────────────────────────────────────────┘
+
+↑ an owner update pulls in the fix · ↻ a lockfile refresh is enough · ✗ needs an override
+3 vulnerable packages · 4 advisories · 2 lockfiles
+Run `pharos-cli trace <pkg>@<version>` for chains, or re-run with --details.
+```
+
+Each line under **Fix, per owner** is one `package.json` dependency that brings the package in: `↑` updating it pulls in a safe version (`(major)` marks a breaking version step), `↻` a lockfile refresh is enough, `✗` no release of it fixes the problem so an override is needed, and `?` no fix was found. Advisory IDs are clickable in terminals that support links. Long lists end with `and N more`.
+
 The older form without `trace` (`pharos qs@6.13.0`) still works but is deprecated.
 
 ## Shared options
@@ -59,7 +81,7 @@ Every other package is sent, whichever registry the lockfile resolves it from. A
 - Advisories that exist only in a commercial database or a private feed are not covered.
 - A new CVE can take hours to days to appear in OSV.dev.
 - Withdrawn advisories are ignored.
-- Malicious-package records (`MAL-`) are shown as `remove package` with status `malware` and ranked as critical, since upgrading malware is not a fix.
+- Malicious-package records (`MAL-`) are shown as `remove the package` and ranked as critical, since upgrading malware is not a fix.
 - Requests are retried on timeouts and server errors, and paged results are followed, so a slow or busy OSV.dev does not silently drop advisories.
 
 ## Exit codes
