@@ -871,3 +871,47 @@ fn audit_prints_a_summary_table_without_chains_by_default() {
     assert!(!stdout.contains("── Chain 1 ──"));
     assert!(!stdout.contains("Prototype pollution in pkg-b"));
 }
+
+#[test]
+fn audit_does_not_send_private_registry_packages_to_osv() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    write_package_lock(
+        dir.path(),
+        r#"{
+            "name": "test-project",
+            "version": "1.0.0",
+            "lockfileVersion": 3,
+            "packages": {
+                "": { "name": "test-project", "version": "1.0.0" },
+                "node_modules/public-lib": {
+                    "version": "1.0.0",
+                    "resolved": "https://registry.npmjs.org/public-lib/-/public-lib-1.0.0.tgz"
+                },
+                "node_modules/secret-lib": {
+                    "version": "1.0.0",
+                    "resolved": "https://npm.internal.example.com/secret-lib/-/secret-lib-1.0.0.tgz"
+                }
+            }
+        }"#,
+    );
+    let (osv_url, requests) = spawn_fake_osv(false);
+
+    let output = run_pharos_with_osv(&["audit", "--path", path], &osv_url);
+
+    assert_eq!(output.status.code(), Some(0));
+    let requests = requests.lock().unwrap();
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("public-lib"))
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|request| !request.contains("secret-lib"))
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("1 package was not sent to OSV.dev"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("found in 1 packages"));
+}

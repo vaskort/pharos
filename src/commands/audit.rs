@@ -21,12 +21,17 @@ pub(crate) fn run(args: &AuditArgs) -> ! {
     }
 
     let mut packages = Vec::new();
+    let mut skipped_non_public = 0;
     let mut lockfile_errors = Vec::new();
     for (lockfile_type, path) in &lockfiles {
         let graph = parse_lockfile(path)
             .and_then(|content| parse_dependency_entries(lockfile_type, &content));
         match graph {
-            Ok(graph) => packages.extend(collect_audit_packages(&graph, &args.exclude_scopes)),
+            Ok(graph) => {
+                let collected = collect_audit_packages(&graph, &args.exclude_scopes);
+                packages.extend(collected.packages);
+                skipped_non_public += collected.skipped_non_public;
+            }
             Err(err) => lockfile_errors.push(LockfileReport {
                 path: path.display().to_string(),
                 lockfile_type: lockfile_type_name(lockfile_type),
@@ -39,6 +44,24 @@ pub(crate) fn run(args: &AuditArgs) -> ! {
                 )),
             }),
         }
+    }
+
+    if skipped_non_public > 0 {
+        // stderr keeps stdout (and --json) clean while making sure a clean result
+        // is never mistaken for "everything was checked".
+        eprintln!(
+            "note: {} not sent to OSV.dev because the lockfile resolves {} from a non-public registry",
+            if skipped_non_public == 1 {
+                "1 package was".to_string()
+            } else {
+                format!("{} packages were", skipped_non_public)
+            },
+            if skipped_non_public == 1 {
+                "it"
+            } else {
+                "them"
+            }
+        );
     }
 
     let findings =

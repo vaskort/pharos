@@ -56,6 +56,7 @@ struct NpmPackageLock {
 #[derive(Deserialize)]
 struct NpmPackage {
     version: Option<String>,
+    resolved: Option<String>,
     #[serde(default)]
     dependencies: BTreeMap<String, String>,
     #[serde(default, rename = "optionalDependencies")]
@@ -105,6 +106,7 @@ fn parse_npm_dependency_graph(content: &str) -> Result<DependencyGraph, String> 
                 name,
                 version,
                 locator: path,
+                resolved: package.resolved.clone(),
                 dependencies,
             }
         })
@@ -221,6 +223,9 @@ fn yarn_entries_to_dependency_graph(entries: &[Entry]) -> DependencyGraph {
                 name: entry.name.to_string(),
                 version: entry.version.to_string(),
                 locator,
+                resolved: Some(entry.resolved)
+                    .filter(|resolved| !resolved.is_empty())
+                    .map(str::to_string),
                 dependencies,
             }
         })

@@ -196,6 +196,7 @@ mod find_dependency_chains_tests {
                     name: "a".to_string(),
                     version: "1.0.0".to_string(),
                     locator: "a@1.0.0".to_string(),
+                    resolved: None,
                     dependencies: vec![DependencyEdge {
                         target: 1,
                         requested_as: "1.0.0".to_string(),
@@ -206,6 +207,7 @@ mod find_dependency_chains_tests {
                     name: "b".to_string(),
                     version: "1.0.0".to_string(),
                     locator: "b@1.0.0".to_string(),
+                    resolved: None,
                     dependencies: vec![DependencyEdge {
                         target: 0,
                         requested_as: "1.0.0".to_string(),
