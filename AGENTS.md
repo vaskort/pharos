@@ -143,7 +143,8 @@ Uses `ignore::WalkBuilder` to walk project paths:
 ✅ `pharos audit`: discover vulnerable packages via OSV.dev and trace each one
 ✅ Separate `trace` and `audit` commands; audit summary table with `--details`
 ✅ `pharos trace` looks up the fixed version in OSV.dev to verify remediation
-⏳ GitHub Action / PR comments built on `pharos audit`
+⏳ GitHub Action / PR comments built on `pharos audit`  
+⏳ `pharos audit --html <FILE>`: self-contained HTML report with expandable rows (all owners and advisories per package), advisory links and severity filtering, built from `audit_rows()` data; planned for after v0.7.0  
 ⏳ Support npm `package-lock.json` v1 parsing  
 ⏳ Improve remediation output with proposed new requested ranges when recommending parent upgrades
 
