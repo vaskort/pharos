@@ -144,7 +144,26 @@ It accepts `--path`, `--recursive`, `--json` and `--no-registry`, plus:
 - `--details` - Also print every finding's advisories, dependency chains and remediation steps
 - `--exclude-scope <SCOPE>` - Do not send packages from this npm scope to OSV.dev (repeatable)
 
-**Privacy:** `audit` and `trace` send package names and versions to `api.osv.dev`; they never send file paths, repository names or file contents. In `audit`, packages from `file:`, `link:`, `workspace:`, git and tarball sources are skipped automatically; use `--exclude-scope` for private registry packages. For `trace`, pass `--no-osv` or `--fixed` to send nothing.
+#### What is sent
+
+`audit` and `trace` send package names and versions to `api.osv.dev`, and nothing else: never file paths, repository names or file contents.
+
+`audit` leaves out:
+
+- packages from `file:`, `link:`, `workspace:`, git and tarball sources
+- packages the lockfile resolves from any registry other than `registry.npmjs.org` or `registry.yarnpkg.com` (Yarn's alias for it), so names from a private registry or a company mirror stay private. Pharos prints how many were left out, because those packages were not checked
+- scopes passed with `--exclude-scope`
+
+A package with no recorded download URL is treated as public, since npm can be configured to omit it. Use `--exclude-scope` if that applies to your private packages. For `trace`, pass `--no-osv` or `--fixed` to send nothing.
+
+#### Coverage
+
+- Advisories come from [OSV.dev](https://osv.dev), which includes the GitHub Advisory Database, the same source `npm audit` and Dependabot use. Results should broadly match those tools.
+- Advisories that exist only in a commercial database (for example Snyk-only entries) or in a private feed are not covered.
+- A new CVE can take hours to days to appear in OSV.dev.
+- Withdrawn advisories are ignored.
+- Malicious-package records (`MAL-`) are reported as "remove package", since upgrading malware is not a fix.
+- Requests are retried on timeouts and server errors, and paged results are followed, so a slow or busy OSV.dev does not silently drop advisories.
 
 ### Exit codes
 

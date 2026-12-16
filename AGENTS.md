@@ -89,8 +89,11 @@ Uses `ignore::WalkBuilder` to walk project paths:
 
 ### Audit
 
-- `pharos audit` collects registry packages from every lockfile graph (`collect_audit_packages()`), skipping `--exclude-scope` scopes, local/git/workspace sources and non-semver versions
-- `find_vulnerabilities_with()` dedupes packages, batches OSV queries (≤1000) and fetches each advisory once
+- `pharos audit` collects registry packages from every lockfile graph (`collect_audit_packages()`), skipping `--exclude-scope` scopes, local/git/workspace sources, non-semver versions, and packages whose `resolved` URL is not `registry.npmjs.org` / `registry.yarnpkg.com` (counted in `AuditPackages::skipped_non_public` and reported on stderr; a missing `resolved` counts as public)
+- `DependencyNode::resolved` carries the lockfile's download URL for both lockfile formats
+- `find_vulnerabilities_with()` dedupes packages, batches OSV queries (≤1000), follows `next_page_token` for only the queries that returned one (`BatchQuery` / `BatchPage`, capped at `MAX_PAGE_ROUNDS`), fetches each advisory once and drops withdrawn ones
+- `OsvClient::send()` retries timeouts and 5xx responses with doubling backoff (`with_retries()`, `MAX_ATTEMPTS`); 4xx and refused connections fail at once
+- `MAL-` advisories (`Vulnerability::is_malicious()`) set `VulnerabilityReport::malicious`; the table shows `remove package` / `malware` and ranks them as CRITICAL
 - `fixed_version_for()` picks the `fixed` event of the range containing the installed version (not the first fix in the record)
 - `group_findings()` merges advisories per package version; the safe range is the highest fix, or none if any advisory is unfixed
 - Each group reuses `analyze_lockfile()`, so chains, ownership and remediation match `trace`
