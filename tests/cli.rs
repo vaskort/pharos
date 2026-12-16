@@ -62,9 +62,9 @@ fn help_uses_user_facing_command_name() {
     assert!(output.status.success());
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Usage: pharos-cli [OPTIONS] <PACKAGE@VERSION>"));
+    assert!(stdout.contains("Usage: pharos-cli trace <PACKAGE@VERSION> [OPTIONS]"));
     assert!(stdout.contains("Examples:"));
-    assert!(stdout.contains("pharos-cli qs@6.13.0 --path ."));
+    assert!(stdout.contains("pharos-cli trace qs@6.13.0 --path ."));
 }
 
 #[test]
@@ -75,21 +75,21 @@ fn missing_package_error_uses_user_facing_command_name() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("error: missing package to analyze"));
-    assert!(stderr.contains("Usage: pharos-cli <PACKAGE@VERSION> [OPTIONS]"));
+    assert!(stderr.contains("Usage: pharos-cli trace <PACKAGE@VERSION> [OPTIONS]"));
     assert!(stderr.contains("Example:"));
-    assert!(stderr.contains("pharos-cli qs@6.13.0 --path ."));
+    assert!(stderr.contains("pharos-cli trace qs@6.13.0 --path ."));
     assert!(stderr.contains("For more information, try 'pharos-cli --help'."));
 }
 
 #[test]
 fn exits_with_error_when_package_version_is_missing() {
-    let output = run_pharos(&["pkg-a"]);
+    let output = run_pharos(&["trace", "pkg-a"]);
 
     assert!(!output.status.success());
     assert_eq!(output.status.code(), Some(1));
 
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Missing version. Use: pharos-cli pkg@1.2.3"));
+    assert!(stderr.contains("Missing version. Use: pharos-cli trace pkg@1.2.3"));
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn exits_with_error_when_no_lockfiles_are_found() {
     let dir = tempdir().unwrap();
     let path = dir.path().to_str().unwrap();
 
-    let output = run_pharos(&["pkg-a@1.0.0", "--path", path]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path]);
 
     assert!(!output.status.success());
     assert_eq!(output.status.code(), Some(2));
@@ -112,7 +112,7 @@ fn reports_missing_package_in_yarn_lockfile() {
     let path = dir.path().to_str().unwrap();
     copy_fixture_as_yarn_lock(dir.path(), "single_package.lock");
 
-    let output = run_pharos(&["pkg-z@1.0.0", "--path", path]);
+    let output = run_pharos(&["trace", "pkg-z@1.0.0", "--path", path]);
 
     assert!(output.status.success());
 
@@ -126,7 +126,7 @@ fn reports_direct_dependency_found_in_yarn_lockfile() {
     let path = dir.path().to_str().unwrap();
     copy_fixture_as_yarn_lock(dir.path(), "single_package.lock");
 
-    let output = run_pharos(&["pkg-a@1.0.0", "--path", path]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path]);
 
     assert!(output.status.success());
 
@@ -149,7 +149,7 @@ fn reports_direct_dependency_owner_from_package_json() {
         }"#,
     );
 
-    let output = run_pharos(&["pkg-a@1.0.0", "--path", path]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path]);
 
     assert!(output.status.success());
 
@@ -164,7 +164,7 @@ fn reports_direct_dependency_as_json() {
     let path = dir.path().to_str().unwrap();
     copy_fixture_as_yarn_lock(dir.path(), "single_package.lock");
 
-    let output = run_pharos(&["pkg-a@1.0.0", "--path", path, "--json"]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json"]);
 
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
@@ -196,7 +196,7 @@ fn reports_direct_dependency_owner_as_json() {
         }"#,
     );
 
-    let output = run_pharos(&["pkg-a@1.0.0", "--path", path, "--json"]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json"]);
 
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
@@ -221,7 +221,7 @@ fn reports_invalid_package_json_warning_as_json() {
     copy_fixture_as_yarn_lock(dir.path(), "single_package.lock");
     write_package_json(dir.path(), "not json");
 
-    let output = run_pharos(&["pkg-a@1.0.0", "--path", path, "--json"]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json"]);
 
     assert!(output.status.success());
 
@@ -246,7 +246,7 @@ fn reports_missing_package_as_json() {
     let path = dir.path().to_str().unwrap();
     copy_fixture_as_yarn_lock(dir.path(), "single_package.lock");
 
-    let output = run_pharos(&["pkg-z@1.0.0", "--path", path, "--json"]);
+    let output = run_pharos(&["trace", "pkg-z@1.0.0", "--path", path, "--json"]);
 
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
@@ -266,11 +266,18 @@ fn rejects_invalid_or_contradictory_fixed_ranges() {
     copy_fixture_as_yarn_lock(dir.path(), "single_package.lock");
     let path = dir.path().to_str().unwrap();
 
-    let invalid = run_pharos(&["pkg-a@1.0.0", "--path", path, "--fixed", "not-semver"]);
+    let invalid = run_pharos(&[
+        "trace",
+        "pkg-a@1.0.0",
+        "--path",
+        path,
+        "--fixed",
+        "not-semver",
+    ]);
     assert_eq!(invalid.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("Invalid --fixed value"));
 
-    let contradictory = run_pharos(&["pkg-a@1.0.0", "--path", path, "--fixed", ">=1"]);
+    let contradictory = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--fixed", ">=1"]);
     assert_eq!(contradictory.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&contradictory.stderr).contains("contains vulnerable version"));
 }
@@ -283,7 +290,15 @@ fn reports_verified_direct_remediation_as_additive_json() {
     let path = dir.path().to_str().unwrap();
 
     let output = run_pharos_with_registry(
-        &["pkg-a@1.0.0", "--path", path, "--fixed", "2.0.0", "--json"],
+        &[
+            "trace",
+            "pkg-a@1.0.0",
+            "--path",
+            path,
+            "--fixed",
+            "2.0.0",
+            "--json",
+        ],
         r#"{"versions":{"2.0.0":{}}}"#,
     );
 
@@ -311,6 +326,7 @@ fn no_registry_returns_chains_without_network_diagnostics() {
     let path = dir.path().to_str().unwrap();
 
     let output = run_pharos(&[
+        "trace",
         "pkg-a@1.0.0",
         "--path",
         path,
@@ -343,7 +359,7 @@ fn text_labels_unfixed_registry_advice_as_a_candidate() {
     let path = dir.path().to_str().unwrap();
 
     let output = run_pharos_with_registry(
-        &["pkg-b@2.0.0", "--path", path],
+        &["trace", "pkg-b@2.0.0", "--path", path],
         r#"{"versions":{"1.0.0":{"dependencies":{"pkg-b":"^2.0.0"}},"2.0.0":{"dependencies":{"pkg-b":"^3.0.0"}}}}"#,
     );
 
@@ -359,7 +375,7 @@ fn reports_lockfile_parse_error_as_json() {
     let path = dir.path().to_str().unwrap();
     write_yarn_lock(dir.path(), "not valid yarn lock content");
 
-    let output = run_pharos(&["pkg-a@1.0.0", "--path", path, "--json"]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path, "--json"]);
 
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
@@ -402,7 +418,7 @@ fn reports_direct_dependency_found_in_package_lockfile() {
         }"#,
     );
 
-    let output = run_pharos(&["pkg-a@1.0.0", "--path", path]);
+    let output = run_pharos(&["trace", "pkg-a@1.0.0", "--path", path]);
 
     assert!(output.status.success());
 
@@ -641,4 +657,38 @@ fn audit_does_not_report_all_clear_when_a_lockfile_cannot_be_parsed() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Failed to parse yarn.lock"));
     assert!(!stdout.contains("No known vulnerabilities"));
+}
+
+#[test]
+fn trace_subcommand_matches_bare_form_without_deprecation_note() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+
+    let bare = run_pharos(&["pkg-b@2.0.0", "--path", path, "--no-registry"]);
+    let trace = run_pharos(&["trace", "pkg-b@2.0.0", "--path", path, "--no-registry"]);
+
+    assert!(trace.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&trace.stdout),
+        String::from_utf8_lossy(&bare.stdout)
+    );
+    assert!(String::from_utf8_lossy(&trace.stdout).contains("Found pkg-b@2.0.0"));
+    assert!(!String::from_utf8_lossy(&trace.stderr).contains("deprecated"));
+}
+
+#[test]
+fn bare_form_prints_deprecation_note_on_stderr_only() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+
+    let output = run_pharos(&["pkg-b@2.0.0", "--path", path, "--no-registry", "--json"]);
+
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("deprecated"));
+    assert!(stderr.contains("pharos-cli trace pkg-b@2.0.0"));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["package"]["name"], "pkg-b");
 }

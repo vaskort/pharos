@@ -22,24 +22,55 @@ pub(crate) const EXIT_VULNERABILITIES_FOUND: i32 = 3;
     author,
     version,
     about,
-    after_help = "Examples:\n  pharos-cli qs@6.13.0 --path .\n  pharos-cli qs@6.13.0 --recursive --json\n  pharos-cli audit --recursive",
+    override_usage = "pharos-cli trace <PACKAGE@VERSION> [OPTIONS]\n       pharos-cli audit [OPTIONS]",
+    after_help = "Examples:\n  pharos-cli trace qs@6.13.0 --path .\n  pharos-cli trace qs@6.13.0 --recursive --json\n  pharos-cli audit --recursive",
     subcommand_negates_reqs = true,
     args_conflicts_with_subcommands = true
 )]
 struct Cli {
     #[command(subcommand)]
-    pub(crate) command: Option<Command>,
-
-    /// Package to search for in the format name@version (e.g. qs@6.13.0)
-    #[arg(value_name = "PACKAGE@VERSION", required = true)]
-    pub(crate) package: Option<String>,
+    command: Option<Command>,
 
     #[command(flatten)]
-    pub(crate) scan: ScanArgs,
+    legacy: LegacyArgs,
+}
 
-    /// Minimum fixed version or complete safe semver range
-    #[arg(long, value_name = "VERSION_OR_RANGE")]
-    pub(crate) fixed: Option<String>,
+/// The deprecated bare form, `pharos-cli <PACKAGE@VERSION>`. It mirrors `trace`
+/// and stays hidden from `--help` so that only the named commands are advertised.
+#[derive(Args)]
+struct LegacyArgs {
+    #[arg(value_name = "PACKAGE@VERSION", required = true, hide = true)]
+    package: Option<String>,
+
+    #[arg(short, long, default_value = ".", hide = true)]
+    path: String,
+
+    #[arg(short, long, hide = true)]
+    recursive: bool,
+
+    #[arg(long, hide = true)]
+    json: bool,
+
+    #[arg(long, hide = true)]
+    no_registry: bool,
+
+    #[arg(long, value_name = "VERSION_OR_RANGE", hide = true)]
+    fixed: Option<String>,
+}
+
+impl LegacyArgs {
+    fn into_trace_args(self) -> TraceArgs {
+        TraceArgs {
+            package: self.package.unwrap_or_default(),
+            fixed: self.fixed,
+            scan: ScanArgs {
+                path: self.path,
+                recursive: self.recursive,
+                json: self.json,
+                no_registry: self.no_registry,
+            },
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -49,6 +80,23 @@ enum Command {
     /// Sends package names and versions (never paths or file contents) to api.osv.dev.
     /// Use --exclude-scope for private packages.
     Audit(AuditArgs),
+
+    /// Trace one package version: where it comes from, who owns it and how to fix it.
+    Trace(TraceArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct TraceArgs {
+    /// Package to search for in the format name@version (e.g. qs@6.13.0)
+    #[arg(value_name = "PACKAGE@VERSION")]
+    pub(crate) package: String,
+
+    #[command(flatten)]
+    pub(crate) scan: ScanArgs,
+
+    /// Minimum fixed version or complete safe semver range
+    #[arg(long, value_name = "VERSION_OR_RANGE")]
+    pub(crate) fixed: Option<String>,
 }
 
 #[derive(Args)]
@@ -86,10 +134,10 @@ fn main() {
         Err(err) if err.kind() == ErrorKind::MissingRequiredArgument => {
             eprintln!("error: missing package to analyze");
             eprintln!();
-            eprintln!("Usage: pharos-cli <PACKAGE@VERSION> [OPTIONS]");
+            eprintln!("Usage: pharos-cli trace <PACKAGE@VERSION> [OPTIONS]");
             eprintln!();
             eprintln!("Example:");
-            eprintln!("  pharos-cli qs@6.13.0 --path .");
+            eprintln!("  pharos-cli trace qs@6.13.0 --path .");
             eprintln!();
             eprintln!("For more information, try 'pharos-cli --help'.");
             std::process::exit(2);
@@ -97,13 +145,16 @@ fn main() {
         Err(err) => err.exit(),
     };
 
-    if let Some(Command::Audit(args)) = cli.command {
-        commands::audit::run(&args);
+    match cli.command {
+        Some(Command::Audit(args)) => commands::audit::run(&args),
+        Some(Command::Trace(args)) => commands::trace::run(&args),
+        None => {
+            let args = cli.legacy.into_trace_args();
+            eprintln!(
+                "note: 'pharos-cli {0}' is deprecated; use 'pharos-cli trace {0}'",
+                args.package
+            );
+            commands::trace::run(&args);
+        }
     }
-
-    commands::trace::run(
-        cli.package.as_deref().unwrap_or_default(),
-        cli.fixed.as_deref(),
-        &cli.scan,
-    );
 }

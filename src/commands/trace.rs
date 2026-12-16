@@ -1,4 +1,4 @@
-use crate::ScanArgs;
+use crate::TraceArgs;
 use crate::analyze::analyze_lockfile;
 use crate::lockfile::find_lockfiles;
 use crate::registry::RegistryCache;
@@ -42,14 +42,15 @@ pub(crate) fn parse_package<'a>(input: &'a str) -> Result<PackageSpec<'a>, Parse
 
 /// Runs single-package mode: finds one package version in every lockfile and
 /// reports its dependency chains and remediation.
-pub(crate) fn run(package: &str, fixed: Option<&str>, scan: &ScanArgs) {
-    let spec = match parse_package(package) {
+pub(crate) fn run(args: &TraceArgs) {
+    let scan = &args.scan;
+    let spec = match parse_package(&args.package) {
         Ok(spec) => spec,
         Err(e) => {
             match e {
                 ParseError::Empty => eprintln!("No package provided."),
                 ParseError::MissingVersion => {
-                    eprintln!("Missing version. Use: pharos-cli pkg@1.2.3")
+                    eprintln!("Missing version. Use: pharos-cli trace pkg@1.2.3")
                 }
                 ParseError::InvalidVersion(v) => eprintln!(
                     "Invalid version '{}'. Please provide an exact semver version (e.g. 1.2.3)",
@@ -59,7 +60,7 @@ pub(crate) fn run(package: &str, fixed: Option<&str>, scan: &ScanArgs) {
             std::process::exit(1);
         }
     };
-    let safe_range = match fixed {
+    let safe_range = match args.fixed.as_deref() {
         Some(fixed) => match SafeRange::parse(fixed, spec.version) {
             Ok(range) => Some(range),
             Err(err) => {
