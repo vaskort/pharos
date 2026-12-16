@@ -151,10 +151,11 @@ It accepts `--path`, `--recursive`, `--json` and `--no-registry`, plus:
 `audit` leaves out:
 
 - packages from `file:`, `link:`, `workspace:`, git and tarball sources
-- packages the lockfile resolves from any registry other than `registry.npmjs.org` or `registry.yarnpkg.com` (Yarn's alias for it), so names from a private registry or a company mirror stay private. Pharos prints how many were left out, because those packages were not checked
 - scopes passed with `--exclude-scope`
 
-A package with no recorded download URL is treated as public, since npm can be configured to omit it. Use `--exclude-scope` if that applies to your private packages. For `trace`, pass `--no-osv` or `--fixed` to send nothing.
+Every other package is sent, whichever registry the lockfile resolves it from. A company feed that proxies npm serves public packages under their usual names, so Pharos cannot tell them apart from private ones by URL. If your private packages live in a scope, pass `--exclude-scope @yourscope` to keep their names off OSV.dev. For `trace`, pass `--no-osv` or `--fixed` to send nothing.
+
+If nothing is left to check, `audit` prints a warning and exits with `1`; it does not report a clean result.
 
 #### Coverage
 

@@ -89,8 +89,9 @@ Uses `ignore::WalkBuilder` to walk project paths:
 
 ### Audit
 
-- `pharos audit` collects registry packages from every lockfile graph (`collect_audit_packages()`), skipping `--exclude-scope` scopes, local/git/workspace sources, non-semver versions, and packages whose `resolved` URL is not `registry.npmjs.org` / `registry.yarnpkg.com` (counted in `AuditPackages::skipped_non_public` and reported on stderr; a missing `resolved` counts as public)
-- `DependencyNode::resolved` carries the lockfile's download URL for both lockfile formats
+- `pharos audit` collects registry packages from every lockfile graph (`collect_audit_packages()`), skipping `--exclude-scope` scopes, local/git/workspace sources and non-semver versions. The registry host is not checked (a proxy feed serves public packages), so `--exclude-scope` is the only privacy control
+- If no package is left to check and no lockfile failed to parse, audit warns on stderr and exits `1` instead of reporting clean
+- `no_lockfiles_message()` names an unsupported lockfile (`pnpm-lock.yaml`, `bun.lock`, `bun.lockb`) when that is all a scan found
 - `find_vulnerabilities_with()` dedupes packages, batches OSV queries (≤1000), follows `next_page_token` for only the queries that returned one (`BatchQuery` / `BatchPage`, capped at `MAX_PAGE_ROUNDS`), fetches each advisory once and drops withdrawn ones
 - `OsvClient::send()` retries timeouts and 5xx responses with doubling backoff (`with_retries()`, `MAX_ATTEMPTS`); 4xx and refused connections fail at once
 - `MAL-` advisories (`Vulnerability::is_malicious()`) set `VulnerabilityReport::malicious`; the table shows `remove package` / `malware` and ranks them as CRITICAL
