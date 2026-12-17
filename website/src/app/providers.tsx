@@ -2,6 +2,8 @@
 
 import { ThemeProvider } from 'next-themes'
 
+import { Analytics } from '@/components/Analytics'
+
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider
@@ -10,6 +12,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       disableTransitionOnChange
     >
       {children}
+      <Analytics />
     </ThemeProvider>
   )
 }
