@@ -233,7 +233,18 @@ fn verifies_every_step_in_a_multi_hop_chain() {
             },
         ]
     );
-    assert_eq!(result.primary_action.unwrap().kind, ActionKind::OwnerUpdate);
+    let action = result.primary_action.unwrap();
+    assert_eq!(action.kind, ActionKind::OwnerUpdate);
+    let rerun = action
+        .instructions
+        .iter()
+        .find(|instruction| instruction.starts_with("Rerun pharos trace"))
+        .expect("a rerun instruction");
+    assert!(
+        rerun.starts_with("Rerun pharos trace target@1.0.0 --fixed"),
+        "the rerun traces the vulnerable package, not the owner: {}",
+        rerun
+    );
 }
 
 #[test]
