@@ -1,147 +1,91 @@
 # Pharos 🏛️
 
-**Deterministic dependency remediation for developers and AI coding agents.**
+**Find the vulnerable packages in your lockfile, see which of your own dependencies owns each fix, and fix them with as few overrides as possible.**
 
 [![CI](https://github.com/vaskort/pharos/actions/workflows/ci.yml/badge.svg)](https://github.com/vaskort/pharos/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/pharos-cli.svg)](https://www.npmjs.com/package/pharos-cli)
 [![Docs](https://img.shields.io/badge/docs-pharos-00846a.svg)](https://pharos-cli.io/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-![Pharos tracing a vulnerable qs version back to the packages that own the fix](https://raw.githubusercontent.com/vaskort/pharos/main/.github/pharos-demo.gif)
+![Pharos auditing a project, then tracing path-to-regexp back to express and the verified upgrade that fixes it](https://raw.githubusercontent.com/vaskort/pharos/main/.github/pharos-demo.gif)
 
-Pharos explains why a known vulnerable JavaScript package version is present in your lockfile.
+Pharos reads your `yarn.lock` or `package-lock.json` and answers the questions a security report leaves open:
 
-Give Pharos an exact `package@version` from `yarn audit`, `npm audit`, Dependabot, Snyk, a CVE report, or the vulnerability scanner you already use. It scans your `yarn.lock` or `package-lock.json`, traces the dependency chain that introduced that version, and suggests candidate parent package upgrades.
+- **`pharos audit`**: which installed versions have known vulnerabilities, and for each one, which `package.json` dependency to update, whether a lockfile refresh is enough, or whether only an override will do.
+- **`pharos trace <package>@<version>`**: why one vulnerable version is in the lockfile, the chain of packages that pulls it in, and the exact change that removes it.
 
-Pharos is not a vulnerability scanner. It is a lockfile explanation tool for the moment after you already know which package version you need to investigate.
+Suggested upgrades are checked against the npm registry, so "update express to 4.22.3" means express 4.22.3 really does pull in a fixed version. Pharos prints instructions and never edits your files.
 
 Documentation: https://pharos-cli.io/
 
-## What It Does
+## Why Pharos
 
-- Finds an exact package version in supported JavaScript lockfiles
-- Shows the chain of packages that brought that version into the project
-- Prints both resolved versions and the parent-requested version ranges
-- Suggests candidate parent upgrades using public npm registry metadata
-- Verifies remediation paths against an exact fixed version or safe semver range
-- Prints exact manifest or override instructions without modifying project files
-- Scans one project or multiple nested projects with `--recursive`
+Say a scanner flags `body-parser@1.20.3`. Pharos shows that it comes from `express` in production and from `karma` in dev, that updating `express` to 5.0.0 fixes the first but is a major version jump, and that `karma`'s range already allows the fixed version, so refreshing the lockfile takes care of the second.
 
-## When To Use It
+Pharos works that out for every chain, so you can:
 
-Use Pharos when a security tool tells you a specific package version is vulnerable and you need to understand who owns the fix.
+- prefer updating the dependency that owns the problem over forcing a version with `overrides` / `resolutions`
+- see when an owner update is a major version jump before you commit to it
+- keep overrides for the cases where no owner release fixes the problem
 
-```bash
-# Dependabot, yarn audit, or npm audit reports request@2.88.2
-npx pharos-cli@latest trace request@2.88.2 --path ./my-app
-```
-
-The output answers:
-
-- Is this exact version in the lockfile?
-- Which parent package requested it?
-- Was it requested exactly, or did a wider range resolve to it?
-- Which top-level dependency chain owns the vulnerable package?
-- Is there a candidate parent upgrade that requests a newer version?
-
-## Why Not yarn audit / npm audit?
-
-Use `yarn audit` or `npm audit` to find vulnerabilities. Use Pharos to explain one known vulnerable `package@version`.
-
-| Tool | Primary job |
-| --- | --- |
-| `yarn audit` / `npm audit` | Find known vulnerabilities, advisories, severities, and CI audit status |
-| Pharos | Explain why a specific vulnerable version is in a lockfile and which parent package may need to change |
-
-Pharos does not maintain a vulnerability database, assign severities, or replace audit tooling. It starts from the vulnerable version those tools report and focuses on dependency ownership and remediation paths.
+| | `npm audit` / Dependabot | Pharos |
+| --- | --- | --- |
+| Finds known vulnerabilities | ✅ | ✅ via [OSV.dev](https://osv.dev), which includes the GitHub Advisory Database |
+| Shows every chain that pulls a package in | partly | ✅ per lockfile, grouped by `package.json` owner |
+| Says which of your dependencies to update | partly | ✅ verified against the npm registry |
+| Tells a lockfile refresh from an override | ❌ | ✅ |
 
 ## Install
 
 Run without installing:
 
 ```bash
-npx pharos-cli@latest trace <package>@<version>
+npx pharos-cli@latest audit
 ```
 
 Or install globally:
 
 ```bash
 npm install -g pharos-cli
-pharos trace <package>@<version>
+pharos audit
 ```
 
-## Usage
-
-Pharos has two commands:
-
-- `pharos trace <package>@<version>` explains one vulnerable package: where it comes from, who owns it and what to change.
-- `pharos audit` scans every lockfile for known vulnerabilities and summarises them in a table.
-
-### Trace
+## Audit a project
 
 ```bash
-# Check current directory for yarn.lock or package-lock.json
-pharos trace minimist@1.2.5
-
-# Check a specific project
-pharos trace qs@6.13.0 --path ./my-app
-
-# Search nested projects recursively
-pharos trace semver@7.0.0 --path ~/projects --recursive
-
-# Print machine-readable output for CI or downstream tooling
-pharos trace qs@6.13.0 --path ./my-app --json
-
-# Verify against a fixed version you already know, without asking OSV.dev
-pharos trace qs@6.13.0 --fixed ">=6.14.0 <7"
-
-# Trace chains without contacting the npm registry
-pharos trace qs@6.13.0 --no-registry
+pharos audit                              # current directory
+pharos audit --path ./my-app --recursive  # every lockfile under a folder
+pharos audit --details                    # add the chains and steps for each finding
+pharos audit --json                       # machine-readable findings for CI
+pharos audit --exclude-scope @mycompany   # keep private package names off OSV.dev
 ```
 
-`trace` asks [OSV.dev](https://osv.dev) for the advisories affecting the package version and uses the version that fixes all of them to verify which parent upgrade pulls in a safe release. If OSV.dev is unreachable or lists no advisory, Pharos still prints the chains and labels its advice as a candidate.
-
-Options:
-
-- `-p, --path <PATH>` - Directory to search (default: current directory)
-- `-r, --recursive` - Search subdirectories for additional lockfiles
-- `--json` - Print machine-readable JSON instead of human-readable text
-- `--fixed <VERSION_OR_RANGE>` - Verify remediation against a minimum fixed version or complete safe range (skips the OSV.dev lookup)
-- `--no-osv` - Do not ask OSV.dev for the package's advisories and fixed version
-- `--no-registry` - Skip registry lookups and print dependency chains only
-
-The older form without `trace` (`pharos qs@6.13.0`) still works but is deprecated and prints a note on stderr.
-
-### Audit
-
-`pharos audit` needs no package argument. It reads every lockfile, asks [OSV.dev](https://osv.dev) (which includes the GitHub Advisory Database used by `npm audit` and Dependabot) which installed versions are vulnerable, then traces each hit and recommends the smallest upgrade that pulls in a fixed release. When a package has several advisories, the safe range covers all of them.
-
-```bash
-pharos audit --path ./my-app
-pharos audit --details                    # add advisories, chains and steps per finding
-pharos audit --json                       # machine-readable findings
-pharos audit --exclude-scope @mycompany   # keep private package names private
-```
-
-The default output is one row per vulnerable package version, most severe first:
+One row per vulnerable package version, most severe first:
 
 ```text
-┌──────────┬──────────────────┬─────────────────────┬──────────────────────────────────────────────┐
-│ Severity │ Package          │ Advisories          │ Fix, per owner                               │
-╞══════════╪══════════════════╪═════════════════════╪══════════════════════════════════════════════╡
-│ CRITICAL │ minimist@1.2.5   │ GHSA-xvch-5gv4-984h │ ↑ mkdirp (deps): update to >= 0.5.6          │
-│          │ safe: >=1.2.6    │                     │                                              │
-├──────────┼──────────────────┼─────────────────────┼──────────────────────────────────────────────┤
-│ HIGH     │ qs@6.13.0        │ GHSA-aaaa-bbbb-cccc │ ↑ express (deps): update to >= 5.0.1 (major) │
-│          │ safe: >=6.14.1   │ GHSA-dddd-eeee-ffff │ ↻ karma (dev): refresh lockfile              │
-│          │                  │                     │ ✗ supertest (dev): override needed           │
-├──────────┼──────────────────┼─────────────────────┼──────────────────────────────────────────────┤
-│ MODERATE │ foo@1.0.0        │ GHSA-gggg-hhhh-iiii │ ? not in package.json: no fix found          │
-│          │ no fix published │                     │                                              │
-└──────────┴──────────────────┴─────────────────────┴──────────────────────────────────────────────┘
+┌──────────┬───────────────────────┬─────────────────────┬──────────────────────────────────────────────┐
+│ Severity │ Package               │ Advisories          │ Fix, per owner                               │
+╞══════════╪═══════════════════════╪═════════════════════╪══════════════════════════════════════════════╡
+│ HIGH     │ axios@1.7.9           │ GHSA-35jp-ww65-95wh │ ↑ axios (deps): update to >= 1.20.0          │
+│          │ safe: >=1.20.0        │ GHSA-3g43-6gmg-66jw │                                              │
+│          │                       │ and 31 more         │                                              │
+├──────────┼───────────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│ HIGH     │ body-parser@1.20.3    │ GHSA-27r3-jxmh-p828 │ ↑ express (deps): update to >= 5.0.0 (major) │
+│          │ safe: >=1.20.9        │ GHSA-v422-hmwv-36x6 │ ↻ karma (dev): refresh lockfile              │
+├──────────┼───────────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│ HIGH     │ path-to-regexp@0.1.12 │ GHSA-37ch-88jc-xwx2 │ ↑ express (deps): update to >= 4.22.3        │
+│          │ safe: >=0.1.13        │                     │                                              │
+├──────────┼───────────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│ MODERATE │ glob@7.2.3            │ GHSA-c6wh-w8c3-cv3g │ ✗ eslint (dev): override needed              │
+│          │ safe: >=14.0.6        │                     │ ✗ karma (dev): override needed               │
+├──────────┼───────────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│ MODERATE │ qs@6.13.0             │ GHSA-4mjr-xmp4-gh2g │ ✗ express (deps): override needed            │
+│          │ safe: >=6.16.1        │ GHSA-6pq8-jhm2-2vcw │ ✗ karma (dev): override needed               │
+│          │                       │ and 3 more          │                                              │
+└──────────┴───────────────────────┴─────────────────────┴──────────────────────────────────────────────┘
 
 ↑ an owner update pulls in the fix · ↻ a lockfile refresh is enough · ✗ needs an override
-3 vulnerable packages · 4 advisories · 2 lockfiles
+5 vulnerable packages · 42 advisories · 1 lockfile
 Run `pharos-cli trace <pkg>@<version>` for chains, or re-run with --details.
 ```
 
@@ -153,14 +97,78 @@ Run `pharos-cli trace <pkg>@<version>` for chains, or re-run with --details.
   - `✗` no release of that dependency fixes it, so an override or resolution is needed
   - `?` Pharos could not work out a fix
 
-Long lists end with `and N more`; use `--details` or `pharos trace` for the full picture. The table fits itself to the terminal width.
+Long lists end with `and N more`; use `--details` or `pharos trace` for the full picture. The table fits itself to the terminal width, and a spinner shows progress while Pharos queries OSV.dev and the npm registry.
 
-It accepts `--path`, `--recursive`, `--json` and `--no-registry`, plus:
+`audit` exits with `3` when it finds a vulnerable package, so a CI step can fail on it.
+
+## Trace one package
+
+Use `trace` when you already know the vulnerable version, from `audit`, Dependabot, Snyk, `npm audit` or a CVE report.
+
+```bash
+pharos trace path-to-regexp@0.1.12
+pharos trace qs@6.13.0 --path ./my-app --recursive
+pharos trace qs@6.13.0 --json
+pharos trace qs@6.13.0 --fixed ">=6.14.0 <7"   # use a fixed version you already know
+pharos trace qs@6.13.0 --no-registry           # chains only, no npm registry requests
+```
+
+```text
+🛡  path-to-regexp@0.1.12 — 1 known vulnerability (safe: >=0.1.13)
+  • GHSA-37ch-88jc-xwx2 / CVE-2024-45296 / CVE-2026-4867 / GHSA-9wv6-86v2-598j [HIGH] — fixed in 0.1.13
+    path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters
+
+════════════════════════════════════════════════════════════
+📁 ./package-lock.json
+════════════════════════════════════════════════════════════
+  ✓ Found path-to-regexp@0.1.12
+
+ Owner:
+  express from dependencies, requested as 4.21.2
+
+  ── Chain 1 ──
+  Locator: node_modules/path-to-regexp
+  path-to-regexp@0.1.12 (requested as 0.1.12)
+    -> express@4.21.2
+
+ Verified remediation:
+  express >= 4.22.3
+  → semver verified: express 4.21.2 → 4.22.3
+    Change package.json dependencies.express from "4.21.2" to "4.22.3"
+    Run npm install
+    Rerun pharos trace path-to-regexp@0.1.12 --fixed '0.1.13'
+```
+
+`trace` asks OSV.dev for the advisories affecting that version and uses the version that fixes all of them to verify each parent upgrade. If OSV.dev is unreachable or lists no advisory, Pharos still prints the chains and labels its advice as a candidate. In each chain:
+
+- `package@version` is the version resolved in the lockfile, and `requested as` is the range its parent asked for
+- `Owner` is the declaration in the sibling `package.json` that brings the chain in
+- `semver verified` means every range in the proposed path stays inside the safe range
+
+The older form without `trace` (`pharos qs@6.13.0`) still works but is deprecated.
+
+## Options
+
+Shared by both commands:
+
+- `-p, --path <PATH>` - Directory to search (default: current directory)
+- `-r, --recursive` - Search subdirectories for additional lockfiles
+- `--json` - Print machine-readable JSON instead of human-readable text
+- `--no-registry` - Skip npm registry lookups and print dependency chains only
+
+`audit` only:
 
 - `--details` - Also print every finding's advisories, dependency chains and remediation steps
 - `--exclude-scope <SCOPE>` - Do not send packages from this npm scope to OSV.dev (repeatable)
 
-#### What is sent
+`trace` only:
+
+- `--fixed <VERSION_OR_RANGE>` - Verify remediation against a minimum fixed version or complete safe range (skips the OSV.dev lookup)
+- `--no-osv` - Do not ask OSV.dev for the package's advisories and fixed version
+
+## Privacy and coverage
+
+### What is sent to OSV.dev
 
 `audit` and `trace` send package names and versions to `api.osv.dev`, and nothing else: never file paths, repository names or file contents.
 
@@ -173,7 +181,7 @@ Every other package is sent, whichever registry the lockfile resolves it from. A
 
 If nothing is left to check, `audit` prints a warning and exits with `1`; it does not report a clean result.
 
-#### Coverage
+### Coverage
 
 - Advisories come from [OSV.dev](https://osv.dev), which includes the GitHub Advisory Database, the same source `npm audit` and Dependabot use. Results should broadly match those tools.
 - Advisories that exist only in a commercial database (for example Snyk-only entries) or in a private feed are not covered.
@@ -182,7 +190,7 @@ If nothing is left to check, `audit` prints a warning and exits with `1`; it doe
 - Malicious-package records (`MAL-`) are reported as "remove the package", since upgrading malware is not a fix.
 - Requests are retried on timeouts and server errors, and paged results are followed, so a slow or busy OSV.dev does not silently drop advisories.
 
-### Exit codes
+## Exit codes
 
 | Code | Meaning |
 |------|---------|
@@ -190,57 +198,6 @@ If nothing is left to check, `audit` prints a warning and exits with `1`; it doe
 | `1` | Invalid input, OSV.dev unreachable, or (for `audit`) a lockfile could not be parsed or no package was left to check |
 | `2` | Usage error or no lockfiles found |
 | `3` | `audit` found at least one vulnerable package |
-
-## Agent Skill
-
-Pharos ships an [Agent Skill](https://agentskills.io) that teaches AI coding agents the full remediation workflow around the CLI — package manager detection, chain tracing, choosing between a parent upgrade and a forced `resolutions`/`overrides` entry, and verifying the fix.
-
-```bash
-npx skills add vaskort/pharos
-```
-
-Works with Claude Code, GitHub Copilot, Cursor, Gemini CLI, OpenCode, and other agents supporting the open Agent Skills format.
-
-The skill is scanner agnostic — bring findings from Dependabot, Snyk, `npm audit`, `yarn audit`, or any CVE advisory. Source lives in [`skills/fixing-vulnerable-dependencies/`](skills/fixing-vulnerable-dependencies/SKILL.md).
-
-## Supported Lockfiles
-
-- `yarn.lock`
-- `package-lock.json` v2/v3
-
-When a directory contains more than one supported lockfile, Pharos checks each one and prints a separate result section per file.
-
-## Example Output
-
-```text
-════════════════════════════════════════════════════════════
-📁 ./package-lock.json
-════════════════════════════════════════════════════════════
-  ✓ Found qs@6.13.0
-
- Owner:
-  express from dependencies, requested as ^4.18.0
-
-  ── Chain 1 ──
-  qs@6.13.0 (requested as 6.13.0)
-    -> body-parser@1.20.3 (requested as 1.20.3)
-    -> express@4.21.2
-
- Verified remediation:
-  body-parser >= 1.20.4
-  express >= 5.0.0
-  → semver verified: express 4.21.2 → 5.0.0
-    Change package.json dependencies.express from "^4.18.0" to "^5.0.0"
-    Run npm install
-```
-
-In each chain:
-
-- `package@version` is the resolved package version in the lockfile
-- `requested as` is the version range requested by the parent package
-- `Owner` is the top-level package declaration from the sibling `package.json`, when available
-- `semver verified` means every dependency range in the proposed path is contained in the supplied safe range
-- Without `--fixed`, registry suggestions are labeled as unverified candidates
 
 ## JSON Output
 
@@ -305,14 +262,32 @@ Use `--json` when another tool needs to consume Pharos output.
 `status` is one of `found`, `not_found`, or `error`. Parse errors include an `error` string on the lockfile object.
 When a sibling `package.json` exists, `owner` identifies the top-level declaration that owns the chain. If the chain root is not declared there, `owner` is `null`.
 
+## Agent Skill
+
+Pharos ships an [Agent Skill](https://agentskills.io) that teaches AI coding agents the full remediation workflow around the CLI — package manager detection, chain tracing, choosing between a parent upgrade and a forced `resolutions`/`overrides` entry, and verifying the fix.
+
+```bash
+npx skills add vaskort/pharos
+```
+
+Works with Claude Code, GitHub Copilot, Cursor, Gemini CLI, OpenCode, and other agents supporting the open Agent Skills format.
+
+The skill is scanner agnostic — bring findings from Dependabot, Snyk, `npm audit`, `yarn audit`, or any CVE advisory. Source lives in [`skills/fixing-vulnerable-dependencies/`](skills/fixing-vulnerable-dependencies/SKILL.md).
+
+## Supported Lockfiles
+
+- `yarn.lock` (Yarn v1)
+- `package-lock.json` v2/v3
+
+When a directory contains more than one supported lockfile, Pharos checks each one. `pnpm-lock.yaml` and bun lockfiles are not supported yet; Pharos says so when that is all it finds.
+
 ## Limitations
 
-- npm `package-lock.json` v1 parsing is not supported yet
+- npm `package-lock.json` v1, pnpm and bun lockfiles are not supported yet
 - Package ownership is inferred from a `package.json` in the same directory as the lockfile; workspace ownership is not resolved yet
 - Fix suggestions rely on the public npm registry; private packages in the chain may not have upgrade recommendations
-- `audit` relies on OSV.dev being reachable and only reports publicly known advisories
-- Candidate upgrades are suggestions based on package metadata; review and test the resulting dependency changes in your project
-- `semver_verified` proves range containment, not application compatibility or a successful install
+- `audit` only knows advisories published on OSV.dev and needs it to be reachable
+- `semver verified` proves range containment, not application compatibility or a successful install; review and test dependency changes
 
 ## License
 

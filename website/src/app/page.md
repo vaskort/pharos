@@ -2,7 +2,7 @@
 title: Getting started
 ---
 
-Pharos explains why a known vulnerable JavaScript package version is in your lockfile, and finds the package that owns the fix. {% .lead %}
+Pharos finds the vulnerable packages in your JavaScript lockfile, explains why each one is there, and shows which of your own dependencies owns the fix. {% .lead %}
 
 {% quick-links %}
 
@@ -63,6 +63,6 @@ pharos trace semver@7.0.0 --path ~/projects --recursive
 
 After Pharos finds a chain, read the owner and fix path in the output. The owner is the top-level dependency declaration in the sibling `package.json` that likely needs to change.
 
-{% callout title="Not a vulnerability scanner" %}
-Pharos doesn't maintain an advisory database. Use `yarn audit`, `npm audit`, Dependabot, or your existing scanner to find vulnerabilities, then hand the exact `package@version` to Pharos to explain and remediate.
+{% callout title="Where the advisories come from" %}
+Pharos doesn't maintain its own advisory database. `pharos audit` asks [OSV.dev](https://osv.dev), which includes the GitHub Advisory Database used by `npm audit` and Dependabot. You can also take a `package@version` from any scanner and hand it to `pharos trace`.
 {% /callout %}
