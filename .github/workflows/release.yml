@@ -34,14 +34,14 @@ jobs:
             target: x86_64-unknown-linux-gnu
             artifact_name: pharos
             asset_name: pharos-linux
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            artifact_name: pharos
-            asset_name: pharos-macos
+          # One macOS runner builds both Mac binaries: the Intel one is
+          # cross-compiled, so it does not wait for a second, scarcer runner.
           - os: macos-latest
             target: aarch64-apple-darwin
             artifact_name: pharos
             asset_name: pharos-macos-arm64
+            extra_target: x86_64-apple-darwin
+            extra_asset_name: pharos-macos
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             artifact_name: pharos.exe
@@ -53,7 +53,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.extra_target && format('{0},{1}', matrix.target, matrix.extra_target) || matrix.target }}
 
       - name: Build
         run: cargo build --release --target ${{ matrix.target }}
@@ -63,6 +63,17 @@ jobs:
         with:
           name: ${{ matrix.asset_name }}
           path: target/${{ matrix.target }}/release/${{ matrix.artifact_name }}
+
+      - name: Build extra target
+        if: matrix.extra_target
+        run: cargo build --release --target ${{ matrix.extra_target }}
+
+      - name: Upload extra artifact
+        if: matrix.extra_target
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.extra_asset_name }}
+          path: target/${{ matrix.extra_target }}/release/${{ matrix.artifact_name }}
 
   publish-npm:
     name: Publish to npm
