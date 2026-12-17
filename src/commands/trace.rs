@@ -3,6 +3,7 @@ use crate::analyze::{analyze_lockfile, safe_range_for, vulnerability_reports};
 use crate::audit::{PackageFindings, group_findings};
 use crate::lockfile::{find_lockfiles, no_lockfiles_message};
 use crate::osv::{OsvClient, PackageVersion, find_vulnerabilities_with};
+use crate::progress::spinner;
 use crate::registry::RegistryCache;
 use crate::remediation::SafeRange;
 use crate::render::audit_text::print_advisories;
@@ -117,9 +118,11 @@ pub(crate) fn run(args: &TraceArgs) {
 
     if scan.json {
         let mut registry_cache = RegistryCache::default();
+        let progress = spinner("Tracing dependency chains…");
         let lockfile_reports: Vec<LockfileReport> = lockfiles
             .iter()
             .map(|(lockfile_type, path)| {
+                progress.set_message(format!("Tracing {}…", path.display()));
                 analyze_lockfile(
                     lockfile_type,
                     path,
@@ -131,6 +134,7 @@ pub(crate) fn run(args: &TraceArgs) {
                 )
             })
             .collect();
+        progress.finish_and_clear();
         let report = Report {
             schema_version: 1,
             package,
@@ -155,6 +159,7 @@ pub(crate) fn run(args: &TraceArgs) {
 
     let mut registry_cache = RegistryCache::default();
     for (lockfile_type, path) in &lockfiles {
+        let progress = spinner(format!("Tracing {}…", path.display()));
         let report = analyze_lockfile(
             lockfile_type,
             path,
@@ -164,6 +169,7 @@ pub(crate) fn run(args: &TraceArgs) {
             scan.no_registry,
             &mut registry_cache,
         );
+        progress.finish_and_clear();
         print_lockfile_report(&report, spec.name, spec.version);
     }
 }
@@ -174,6 +180,8 @@ fn lookup_advisories(name: &str, version: &str) -> Result<Option<PackageFindings
         name: name.to_string(),
         version: version.to_string(),
     };
+    // Held until the function returns; dropping it clears the line, even on an early `?`.
+    let _progress = spinner(format!("Looking up {}@{} on OSV.dev…", name, version));
     let client = OsvClient::new()?;
     let findings = find_vulnerabilities_with(&client, &[package])?;
     Ok(group_findings(findings).into_iter().next())

@@ -4,6 +4,7 @@ mod commands;
 mod lockfile;
 mod manifest;
 mod osv;
+mod progress;
 mod registry;
 mod remediation;
 mod render;

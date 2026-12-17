@@ -4,6 +4,7 @@ use crate::lockfile::{
     find_lockfiles, no_lockfiles_message, parse_dependency_entries, parse_lockfile,
 };
 use crate::osv::{OsvClient, find_vulnerabilities_with};
+use crate::progress::spinner;
 use crate::registry::RegistryCache;
 use crate::render::audit_table::{link_advisories, render_audit_table};
 use crate::render::audit_text::print_audit_finding;
@@ -58,8 +59,13 @@ pub(crate) fn run(args: &AuditArgs) -> ! {
         std::process::exit(1);
     }
 
+    let progress = spinner(format!(
+        "Checking {} packages against OSV.dev…",
+        packages.len()
+    ));
     let findings =
         OsvClient::new().and_then(|client| find_vulnerabilities_with(&client, &packages));
+    progress.finish_and_clear();
     let groups = match findings {
         Ok(findings) => group_findings(findings),
         Err(err) => {
@@ -86,10 +92,22 @@ pub(crate) fn run(args: &AuditArgs) -> ! {
 
     let lockfile_errors_found = !lockfile_errors.is_empty();
     let mut registry_cache = RegistryCache::default();
+    let progress = spinner("Working out fixes…");
     let audit_findings: Vec<AuditFinding> = groups
         .iter()
-        .map(|group| audit_package(group, &lockfiles, scan.no_registry, &mut registry_cache))
+        .enumerate()
+        .map(|(index, group)| {
+            progress.set_message(format!(
+                "Working out fixes ({}/{}): {}@{}",
+                index + 1,
+                groups.len(),
+                group.package.name,
+                group.package.version
+            ));
+            audit_package(group, &lockfiles, scan.no_registry, &mut registry_cache)
+        })
         .collect();
+    progress.finish_and_clear();
 
     if !scan.json {
         if !audit_findings.is_empty() {

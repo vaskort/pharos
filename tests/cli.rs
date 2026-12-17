@@ -769,6 +769,28 @@ fn trace_prints_osv_advisories_above_the_chains() {
 }
 
 #[test]
+fn progress_spinner_stays_off_when_output_is_not_a_terminal() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    copy_fixture_as_yarn_lock(dir.path(), "simple_chain.lock");
+    let (osv_url, _) = spawn_fake_osv(true);
+
+    let trace = run_pharos_with_osv(
+        &["trace", "pkg-b@2.0.0", "--path", path, "--no-registry"],
+        &osv_url,
+    );
+    let audit = run_pharos_with_osv(&["audit", "--path", path, "--no-registry"], &osv_url);
+
+    for output in [trace, audit] {
+        assert!(
+            output.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
 fn trace_fixed_flag_takes_precedence_over_osv() {
     let dir = tempdir().unwrap();
     let path = dir.path().to_str().unwrap();

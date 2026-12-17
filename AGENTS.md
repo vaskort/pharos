@@ -22,6 +22,7 @@ A Rust CLI that traces vulnerable JavaScript dependencies and suggests upgrade p
 - `src/osv.rs` - OSV.dev client (`querybatch` + `vulns/{id}`), vulnerability parsing and fixed-version selection behind the `OsvFetcher` trait
 - `src/audit.rs` - Chooses which lockfile packages to send to OSV and groups findings per package version
 - `src/utils.rs` - Shared helper utilities (e.g. semver range cleaning)
+- `src/progress.rs` - `spinner()`: stderr spinner while waiting on OSV.dev and the npm registry; hidden when stderr is not a terminal, clears itself on drop
 - `src/*_tests.rs`, `src/*/*_tests.rs` - Module-focused unit tests
 - `tests/cli.rs` - CLI integration tests that run the compiled `pharos` binary
 
@@ -35,6 +36,7 @@ A Rust CLI that traces vulnerable JavaScript dependencies and suggests upgrade p
 - `semver` - Version comparison for upgrade recommendations
 - `colored` - CLI output styling
 - `comfy-table` - Bordered, width-aware audit table
+- `indicatif` - Progress spinner
 
 ## Implementation Details
 
