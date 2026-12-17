@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-17 — Pharos 0.7.0
+
+- Add `pharos audit`: find vulnerable packages via OSV.dev and trace each one.
+- Add the audit summary table with a fix per `package.json` owner, and `--details` for chains.
+- Move single-package lookups to `pharos trace`; the bare `pharos <package>@<version>` form is deprecated.
+- Look up the fixed version on OSV.dev in `trace`, so upgrades are semver verified without `--fixed`.
+- Flag malicious packages for removal and drop withdrawn advisories.
+- Add `--exclude-scope` to keep private package names off OSV.dev.
+- Retry OSV.dev requests on timeouts and server errors, and follow pagination.
+- Name unsupported lockfiles (pnpm, bun) and never report clean when nothing was checked.
+- Show a spinner while waiting on OSV.dev and the npm registry.
+- Document the agent skill on the website.
+
 ## 2026-07-14 — Pharos 0.6.0
 
 - Add safe-range-aware remediation with `--fixed`.

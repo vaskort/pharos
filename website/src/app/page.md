@@ -16,47 +16,65 @@ Pharos finds the vulnerable packages in your JavaScript lockfile, explains why e
 
 {% /quick-links %}
 
-Pass any exact `package@version` reported by Dependabot, Snyk, `npm audit`, `yarn audit`, or a CVE. Pharos walks the lockfile, traces the chain, and tells you which top-level dependency owns the fix.
+Run `pharos audit` to find the vulnerable packages in a project, or hand `pharos trace` an exact `package@version` reported by Dependabot, Snyk, `npm audit`, `yarn audit`, or a CVE. Either way, Pharos walks the lockfile, traces every chain, and tells you which top-level dependency owns the fix.
 
 ---
 
 ## Run without installing
 
 ```bash
-npx pharos-cli@latest trace request@2.88.2 --path ./my-app
-```
-
-The package argument must include an exact version:
-
-```bash
-pharos trace <package>@<version>
+npx pharos-cli@latest audit --path ./my-app
 ```
 
 ## Install globally
 
 ```bash
 npm install -g pharos-cli
-pharos trace request@2.88.2 --path ./my-app
+pharos audit --path ./my-app
 ```
+
+## Audit a project
+
+`audit` checks every package in the lockfile against [OSV.dev](https://osv.dev) and prints one row per vulnerable package version, most severe first:
+
+```text
+┌──────────┬────────────────────┬─────────────────────┬──────────────────────────────────────────────┐
+│ Severity │ Package            │ Advisories          │ Fix, per owner                               │
+╞══════════╪════════════════════╪═════════════════════╪══════════════════════════════════════════════╡
+│ HIGH     │ body-parser@1.20.3 │ GHSA-27r3-jxmh-p828 │ ↑ express (deps): update to >= 5.0.0 (major) │
+│          │ safe: >=1.20.9     │ GHSA-v422-hmwv-36x6 │ ↻ karma (dev): refresh lockfile              │
+├──────────┼────────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│ MODERATE │ qs@6.13.0          │ GHSA-4mjr-xmp4-gh2g │ ✗ express (deps): override needed            │
+│          │ safe: >=6.16.1     │ GHSA-6pq8-jhm2-2vcw │ ✗ karma (dev): override needed               │
+└──────────┴────────────────────┴─────────────────────┴──────────────────────────────────────────────┘
+```
+
+The last column is the point: for each of your own dependencies that brings the package in, it says whether to update it (`↑`), refresh the lockfile (`↻`), or add an override (`✗`). See [Understanding output](/docs/understanding-output) for the details.
+
+`audit` exits with `3` when it finds a vulnerable package, so a CI step can fail on it. Package names and versions are sent to OSV.dev; use `--exclude-scope @mycompany` to keep private packages out of the request.
+
+## Trace one package
+
+Use `trace` when you already know the vulnerable version, from `audit` or from another scanner. The package argument must include an exact version:
+
+```bash
+pharos trace qs@6.13.0 --path ./my-app
+```
+
+Trace prints every chain that pulls the package in, and looks up the fixed version on OSV.dev so the suggested upgrade is checked against it.
 
 ## Choose a project
 
-By default, Pharos scans the current directory:
+By default, Pharos scans the current directory. Pass `--path` to scan another project:
 
 ```bash
-pharos trace minimist@1.2.5
+pharos audit --path ./apps/web
 ```
 
-Pass `--path` to scan another project:
+Use `--recursive` to scan every lockfile under a folder:
 
 ```bash
-pharos trace qs@6.13.0 --path ./apps/web
-```
-
-Use `--recursive` when you want to scan multiple nested projects:
-
-```bash
-pharos trace semver@7.0.0 --path ~/projects --recursive
+pharos audit --path ~/projects --recursive
 ```
 
 ## What to do next

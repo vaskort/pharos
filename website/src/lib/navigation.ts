@@ -12,6 +12,7 @@ export const navigation = [
     links: [
       { title: 'CLI reference', href: '/docs/cli' },
       { title: 'Supported lockfiles', href: '/docs/lockfiles' },
+      { title: 'Agent skill', href: '/docs/agent-skill' },
       { title: 'Limitations', href: '/docs/limitations' },
     ],
   },

@@ -18,31 +18,30 @@ export function Hero() {
   return (
     <div className="overflow-hidden bg-slate-900 dark:-mt-19 dark:-mb-32 dark:pt-19 dark:pb-32">
       <div className="py-16 sm:px-2 lg:relative lg:px-0 lg:py-24">
-        <div className="mx-auto grid max-w-2xl grid-cols-1 items-center gap-x-12 gap-y-12 px-4 lg:max-w-7xl lg:grid-cols-[1.1fr_1fr] lg:px-8 xl:gap-x-16 xl:px-12">
-          <div className="relative z-10 md:text-center lg:text-left">
+        <div className="mx-auto grid max-w-2xl grid-cols-1 gap-y-12 px-4 lg:max-w-4xl lg:px-8">
+          <div className="relative z-10 md:text-center">
             <h1 className="font-display text-4xl tracking-tight text-white sm:text-5xl">
               Why is that vulnerable package in your lockfile?
             </h1>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-300 md:mx-auto lg:mx-0">
-              Pharos walks{' '}
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-300 md:mx-auto">
+              Pharos finds the vulnerable packages in your{' '}
               <code className="rounded bg-slate-800 px-1.5 py-0.5 text-base text-slate-200">
                 yarn.lock
               </code>{' '}
               or{' '}
               <code className="rounded bg-slate-800 px-1.5 py-0.5 text-base text-slate-200">
                 package-lock.json
-              </code>{' '}
-              upward from a known vulnerable{' '}
-              <code className="rounded bg-slate-800 px-1.5 py-0.5 text-base text-slate-200">
-                package@version
-              </code>{' '}
-              and tells you which top-level dependency owns the fix.
+              </code>
+              , traces how each one got there, and tells you which top-level
+              dependency owns the fix.
             </p>
-            <div className="mt-8 flex gap-4 md:justify-center lg:justify-start">
+            <div className="mt-8 flex gap-4 md:justify-center">
               <Button href="#run-without-installing">Get started</Button>
               <Button
                 href="https://github.com/vaskort/pharos"
                 variant="secondary"
+                data-goatcounter-click="github-hero"
+                data-goatcounter-title="View on GitHub (hero)"
               >
                 View on GitHub
               </Button>
