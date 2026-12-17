@@ -209,6 +209,7 @@ fn build_verified_remediation(
                 requested_as,
                 package_manager,
                 Some(safe_range),
+                &format!("{}@{}", package_name, package_version),
             );
             return RemediationPlan {
                 status: RemediationStatus::SemverVerified,
@@ -289,6 +290,7 @@ fn build_verified_remediation(
             requested_as,
             package_manager,
             Some(safe_range),
+            &format!("{}@{}", package_name, package_version),
         );
         return RemediationPlan {
             status: RemediationStatus::SemverVerified,
@@ -393,6 +395,7 @@ fn build_candidate_remediation(
         requested_as,
         package_manager,
         None,
+        &format!("{}@{}", package_name, package_version),
     );
 
     RemediationPlan {
@@ -517,6 +520,7 @@ fn manifest_action(
     requested_as: String,
     package_manager: PackageManager,
     safe_range: Option<&SafeRange>,
+    vulnerable: &str,
 ) -> RemediationAction {
     let install_command = match package_manager {
         PackageManager::Npm => "npm install",
@@ -531,8 +535,8 @@ fn manifest_action(
     ];
     if let Some(safe_range) = safe_range {
         instructions.push(format!(
-            "Rerun pharos {}@{} --fixed '{}'",
-            package, current_version, safe_range.raw
+            "Rerun pharos trace {} --fixed '{}'",
+            vulnerable, safe_range.raw
         ));
     } else {
         instructions.push("Rerun Pharos with --fixed to verify the result".to_string());
@@ -576,7 +580,7 @@ fn override_action(
             ),
             format!("Run {}", install),
             format!(
-                "Rerun pharos {}@{} --fixed '{}' and run the project test suite",
+                "Rerun pharos trace {}@{} --fixed '{}' and run the project test suite",
                 package_name, package_version, safe_range.raw
             ),
         ],
@@ -617,7 +621,7 @@ fn lockfile_refresh_action(
         instructions: vec![
             format!("Run {}", command),
             format!(
-                "Rerun pharos {}@{} --fixed '{}' to verify the resolved lockfile",
+                "Rerun pharos trace {}@{} --fixed '{}' to verify the resolved lockfile",
                 package_name, package_version, safe_range.raw
             ),
         ],

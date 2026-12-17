@@ -2,11 +2,13 @@
 title: Limitations
 ---
 
-Pharos is intentionally narrow: it explains one known vulnerable package version inside supported JavaScript lockfiles. {% .lead %}
+Pharos is intentionally narrow: it finds and explains known vulnerable package versions inside supported JavaScript lockfiles. {% .lead %}
 
 Current limitations:
 
 - npm `package-lock.json` v1 parsing is not supported yet.
+- pnpm and bun lockfiles are not supported yet; Pharos says so when that is all it finds.
+- `audit` only knows advisories published on OSV.dev, and sends package names and versions there. See the [CLI reference](/docs/cli).
 - Workspace ownership is not resolved yet.
 - Package ownership is inferred only from the sibling `package.json`.
 - Fix suggestions rely on public npm registry metadata.

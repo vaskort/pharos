@@ -49,6 +49,8 @@ If the user's policy forbids fetching tools at runtime, you can complete this wo
 
 ## Required Input
 
+If the user has no specific advisory ("fix the vulnerabilities in this repo"), start with `pharos audit --json` (add `--exclude-scope <scope>` for private packages). Each finding gives the package, exact resolved version, advisory IDs, and a `fixed_range` covering all its advisories, so you can go straight to Step 3. Confirm with the user before sending package names of a private project to OSV.dev.
+
 For each vulnerability you need:
 
 - Package name

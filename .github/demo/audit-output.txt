@@ -1,0 +1,24 @@
+┌──────────┬───────────────────────┬─────────────────────┬──────────────────────────────────────────────┐
+│ Severity │ Package               │ Advisories          │ Fix, per owner                               │
+╞══════════╪═══════════════════════╪═════════════════════╪══════════════════════════════════════════════╡
+│\033[38;5;9m HIGH     \033[39m│ axios@1.7.9           │ GHSA-35jp-ww65-95wh │ ↑ axios (deps): update to >= 1.20.0          │
+│          │ safe: >=1.20.0        │ GHSA-3g43-6gmg-66jw │                                              │
+│          │                       │ and 31 more         │                                              │
+├──────────┼───────────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│\033[38;5;9m HIGH     \033[39m│ body-parser@1.20.3    │ GHSA-27r3-jxmh-p828 │ ↑ express (deps): update to >= 5.0.0 (major) │
+│          │ safe: >=1.20.9        │ GHSA-v422-hmwv-36x6 │ ↻ karma (dev): refresh lockfile              │
+├──────────┼───────────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│\033[38;5;9m HIGH     \033[39m│ path-to-regexp@0.1.12 │ GHSA-37ch-88jc-xwx2 │ ↑ express (deps): update to >= 4.22.3        │
+│          │ safe: >=0.1.13        │                     │                                              │
+├──────────┼───────────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│\033[38;5;11m MODERATE \033[39m│ glob@7.2.3            │ GHSA-c6wh-w8c3-cv3g │ ✗ eslint (dev): override needed              │
+│          │ safe: >=14.0.6        │                     │ ✗ karma (dev): override needed               │
+├──────────┼───────────────────────┼─────────────────────┼──────────────────────────────────────────────┤
+│\033[38;5;11m MODERATE \033[39m│ qs@6.13.0             │ GHSA-4mjr-xmp4-gh2g │ ✗ express (deps): override needed            │
+│          │ safe: >=6.16.1        │ GHSA-6pq8-jhm2-2vcw │ ✗ karma (dev): override needed               │
+│          │                       │ and 3 more          │                                              │
+└──────────┴───────────────────────┴─────────────────────┴──────────────────────────────────────────────┘
+
+↑ an owner update pulls in the fix · ↻ a lockfile refresh is enough · ✗ needs an override
+5 vulnerable packages · 42 advisories · 1 lockfile
+Run `pharos-cli trace <pkg>@<version>` for chains, or re-run with --details.

@@ -273,6 +273,36 @@ pub fn find_lockfiles(project_path: &str, recursive: bool) -> Vec<(LockFileType,
     locks
 }
 
+/// Lockfiles from other package managers that Pharos recognises but cannot read yet.
+const UNSUPPORTED_LOCKFILES: [&str; 3] = ["pnpm-lock.yaml", "bun.lock", "bun.lockb"];
+
+/// The message for a scan that found no supported lockfile. It names an unsupported
+/// lockfile if one is there, so the user knows why nothing was scanned.
+pub fn no_lockfiles_message(project_path: &str, recursive: bool) -> String {
+    let unsupported = WalkBuilder::new(project_path)
+        .max_depth(if recursive { None } else { Some(1) })
+        .build()
+        .filter_map(|entry| entry.ok())
+        .find_map(|entry| {
+            let name = entry.file_name().to_str()?;
+            UNSUPPORTED_LOCKFILES
+                .iter()
+                .find(|unsupported| **unsupported == name)
+                .copied()
+        });
+
+    match unsupported {
+        Some(name) => format!(
+            "No supported lockfiles found in {}: {} is not supported yet (supported: {}, {})",
+            project_path,
+            name,
+            LockFileType::Yarn.file_name(),
+            LockFileType::Npm.file_name()
+        ),
+        None => format!("No lockfiles found in {}", project_path),
+    }
+}
+
 #[cfg(test)]
 #[path = "lockfile_tests.rs"]
 mod tests;

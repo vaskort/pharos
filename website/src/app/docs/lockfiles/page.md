@@ -19,7 +19,7 @@ By default, Pharos only checks the target directory.
 Use `--recursive` to discover lockfiles in nested projects:
 
 ```bash
-pharos request@2.88.2 --path ~/projects --recursive
+pharos trace request@2.88.2 --path ~/projects --recursive
 ```
 
 Lockfile discovery respects `.gitignore`.

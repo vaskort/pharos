@@ -186,3 +186,35 @@ mod find_lockfiles {
         assert_eq!(found, vec![LockFileType::Npm, LockFileType::Yarn]);
     }
 }
+
+mod no_lockfiles_message {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[test]
+    fn names_an_unsupported_lockfile_that_was_found() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("pnpm-lock.yaml"), "").unwrap();
+        let path = dir.path().to_str().unwrap();
+
+        assert_eq!(
+            no_lockfiles_message(path, false),
+            format!(
+                "No supported lockfiles found in {}: pnpm-lock.yaml is not supported yet (supported: yarn.lock, package-lock.json)",
+                path
+            )
+        );
+    }
+
+    #[test]
+    fn keeps_the_plain_message_when_nothing_was_found() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+
+        assert_eq!(
+            no_lockfiles_message(path, false),
+            format!("No lockfiles found in {}", path)
+        );
+    }
+}

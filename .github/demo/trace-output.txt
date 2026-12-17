@@ -1,0 +1,23 @@
+\033[1;31m🛡  path-to-regexp@0.1.12 — 1 known vulnerability (safe: >=0.1.13)\033[0m
+  • GHSA-37ch-88jc-xwx2 / CVE-2024-45296 / CVE-2026-4867 / GHSA-9wv6-86v2-598j [HIGH] — fixed in 0.1.13
+    path-to-regexp vulnerable to Regular Expression Denial of Service via multiple route parameters
+
+\033[36m════════════════════════════════════════════════════════════\033[0m
+\033[36m📁 ./package-lock.json\033[0m
+\033[36m════════════════════════════════════════════════════════════\033[0m
+  \033[32m✓ Found path-to-regexp@0.1.12\033[0m
+
+ Owner:
+  express from dependencies, requested as 4.21.2
+
+  \033[36m── Chain 1 ──\033[0m
+  Locator: node_modules/path-to-regexp
+  path-to-regexp@0.1.12 (requested as 0.1.12)
+    -> express@4.21.2
+
+ Verified remediation:
+  express >= 4.22.3
+  \033[1;32m→ semver verified: express 4.21.2 → 4.22.3\033[0m
+    Change package.json dependencies.express from "4.21.2" to "4.22.3"
+    Run npm install
+    Rerun pharos trace path-to-regexp@0.1.12 --fixed '0.1.13'
