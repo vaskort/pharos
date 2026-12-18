@@ -110,8 +110,14 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      - name: Publish to npm
-        run: npm publish --access public
+      # The NPM_TOKEN secret is a stage-only token: it can stage a version but
+      # not publish it. Approve the staged version on npmjs.com (2FA) or with
+      # `npm stage approve <stage-id>` to make it public.
+      - name: Install an npm with staged publishing
+        run: npm install -g npm@11
+
+      - name: Stage on npm
+        run: npm stage publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -133,7 +139,10 @@ jobs:
       - name: Flatten artifacts
         run: |
           mkdir -p release-assets
-          find artifacts -type f -exec cp {} release-assets/ \;
+          # Name each binary after its artifact; several are called "pharos".
+          for dir in artifacts/*/; do
+            cp "$dir"* "release-assets/$(basename "$dir")"
+          done
           ls -la release-assets/
 
       - name: Create Release
