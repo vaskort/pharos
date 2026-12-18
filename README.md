@@ -264,7 +264,7 @@ When a sibling `package.json` exists, `owner` identifies the top-level declarati
 
 ## Agent Skill
 
-Pharos ships an [Agent Skill](https://agentskills.io) that teaches AI coding agents the full remediation workflow around the CLI — package manager detection, chain tracing, choosing between a parent upgrade and a forced `resolutions`/`overrides` entry, and verifying the fix.
+Pharos ships an [Agent Skill](https://agentskills.io) that teaches AI coding agents the full remediation workflow around the CLI — package manager detection, finding vulnerable packages with `pharos audit`, chain tracing, choosing between a parent upgrade and a forced `resolutions`/`overrides` entry, and verifying the fix.
 
 ```bash
 npx skills add vaskort/pharos

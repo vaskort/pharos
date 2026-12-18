@@ -61,6 +61,8 @@ function Header() {
           href="https://github.com/vaskort/pharos"
           className="group"
           aria-label="GitHub"
+          data-goatcounter-click="github-header"
+          data-goatcounter-title="GitHub icon (header)"
         >
           <GitHubIcon className="h-6 w-6 fill-slate-400 group-hover:fill-slate-500 dark:group-hover:fill-slate-300" />
         </Link>
@@ -92,6 +94,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
           {children}
         </div>
       </main>
+
+      <footer className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+        Cookieless analytics by{' '}
+        <a
+          href="https://www.goatcounter.com"
+          className="underline hover:text-slate-700 dark:hover:text-slate-200"
+        >
+          GoatCounter
+        </a>
+        . No personal data collected.
+      </footer>
     </div>
   )
 }

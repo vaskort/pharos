@@ -10,6 +10,7 @@ const routes = [
   '/docs/ci-json',
   '/docs/cli',
   '/docs/lockfiles',
+  '/docs/agent-skill',
   '/docs/limitations',
 ]
 

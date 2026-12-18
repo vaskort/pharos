@@ -22,14 +22,14 @@ const lexend = localFont({
 
 const siteUrl = 'https://pharos-cli.io'
 const siteDescription =
-  'Pharos traces vulnerable JavaScript dependencies through yarn.lock and package-lock.json files, then shows which top-level package owns the fix.'
+  'Pharos finds vulnerable JavaScript dependencies in yarn.lock and package-lock.json files, traces how each one got there, and shows which top-level package owns the fix.'
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   applicationName: 'Pharos',
   title: {
     template: '%s — Pharos',
-    default: 'Pharos — Trace vulnerable JavaScript dependencies through lockfiles',
+    default: 'Pharos — Find and trace vulnerable JavaScript dependencies',
   },
   description: siteDescription,
   keywords: [
@@ -38,6 +38,7 @@ export const metadata: Metadata = {
     'dependency security',
     'npm audit',
     'yarn audit',
+    'OSV',
     'package-lock.json',
     'yarn.lock',
     'JavaScript dependencies',
@@ -52,7 +53,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     url: siteUrl,
-    title: 'Pharos — Trace vulnerable JavaScript dependencies',
+    title: 'Pharos — Find and trace vulnerable JavaScript dependencies',
     description: siteDescription,
     siteName: 'Pharos',
     images: [
@@ -60,13 +61,13 @@ export const metadata: Metadata = {
         url: '/og.png',
         width: 1200,
         height: 630,
-        alt: 'Pharos — Trace vulnerable JavaScript dependencies',
+        alt: 'Pharos — Find and trace vulnerable JavaScript dependencies',
       },
     ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Pharos — Trace vulnerable JavaScript dependencies',
+    title: 'Pharos — Find and trace vulnerable JavaScript dependencies',
     description: siteDescription,
     images: ['/og.png'],
   },

@@ -28,7 +28,7 @@ export function createDocMetadata({
           url: '/og.png',
           width: 1200,
           height: 630,
-          alt: 'Pharos — Trace vulnerable JavaScript dependencies',
+          alt: 'Pharos — Find and trace vulnerable JavaScript dependencies',
         },
       ],
     },
