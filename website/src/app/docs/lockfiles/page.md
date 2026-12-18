@@ -20,7 +20,7 @@ When a directory contains more than one supported lockfile, Pharos checks each o
 No supported lockfiles found in .: pnpm-lock.yaml is not supported yet (supported: yarn.lock, package-lock.json)
 ```
 
-`pharos audit` never reports a project as clean when it checked nothing. If a lockfile cannot be parsed, or it contains no registry packages to check, audit prints a warning and exits with `1`.
+`pharos audit` never reports a project as clean when it checked nothing. If no lockfile contains a registry package to check, audit prints a warning and exits with `1`. If a lockfile cannot be parsed and no vulnerabilities were found in the others, audit also exits with `1`. When vulnerabilities were found the exit code is still `3`, so check the output (or `lockfile_errors` in the JSON report) for lockfiles that were not examined.
 
 ## Recursive scans
 

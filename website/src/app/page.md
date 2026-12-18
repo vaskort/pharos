@@ -51,7 +51,7 @@ pharos audit --path ./my-app
 
 The last column is the point: for each of your own dependencies that brings the package in, it says whether to update it (`↑`), refresh the lockfile (`↻`), or add an override (`✗`). See [Understanding output](/docs/understanding-output) for the details.
 
-`audit` exits with `3` when it finds a vulnerable package, so a CI step can fail on it. Package names and versions are sent to OSV.dev; use `--exclude-scope @mycompany` to keep private packages out of the request.
+`audit` exits with `3` when it finds a vulnerable package, so a CI step can fail on it. Package names and versions are sent to OSV.dev; use `--exclude-scope @mycompany` to keep a private scope out of the request. Private packages without a scope are still sent.
 
 ## Trace one package
 

@@ -51,7 +51,7 @@ npx pharos-cli@0.7.0 trace "<package>@<version>" --path <dir>
 
 If the user's policy forbids fetching tools at runtime, you can complete this workflow without pharos by using `{why}` and reading `{lockfile}` directly. It is slower and you lose semver verification, but nothing here strictly depends on the tool.
 
-**What leaves the machine.** `audit` sends the name and version of every registry package in the lockfile to OSV.dev; `trace` sends the one package you name. Local, git and workspace packages are never sent. For a private project, confirm with the user first and pass `--exclude-scope <scope>` for each private scope. `trace --no-osv` skips OSV entirely.
+**What leaves the machine.** `audit` sends the name and version of every registry package in the lockfile to OSV.dev; `trace` sends the one package you name. Local, git and workspace packages are never sent. For a private project, confirm with the user first and pass `--exclude-scope <scope>` for each private scope. `--exclude-scope` only covers scoped packages: a private package without a scope is still sent, so a project that has any needs the user's explicit agreement before `audit` runs. `trace --no-osv` skips OSV entirely.
 
 ## Required Input
 
@@ -144,8 +144,8 @@ Read the exit code before the output:
 | Exit | Meaning |
 |---|---|
 | `0` | No known vulnerabilities on OSV.dev |
-| `3` | Findings — the normal case here |
-| `1` | An error, a lockfile that could not be parsed, or no package was checked. **Never read this as clean** |
+| `3` | Findings — the normal case here. A lockfile may still have failed to parse: findings take precedence over that error, so always check `lockfile_errors` |
+| `1` | An error, no package was checked, or a lockfile could not be parsed and the rest had no findings. **Never read this as clean** |
 | `2` | Usage error or no supported lockfile. pnpm and bun lockfiles are named in the message and are out of scope |
 
 Each entry in `findings` gives you the package, its exact resolved version, the advisory IDs with severity, `package.fixed_range`, and the same per-lockfile chains and remediation that `trace` prints — so for audit findings you already have Step 3's output. `lockfile_errors` lists lockfiles that were not examined; report them as unknown.
@@ -170,6 +170,8 @@ npx pharos-cli@0.7.0 trace "<package>@<resolved_version>" --path <project_dir>
 ```
 
 `trace` looks the package up on OSV.dev, prints its advisories, and uses their fixed versions as the safe range, so suggestions come back `semver_verified` rather than as unverified candidates — which is what you need in Step 7. If the lookup fails or finds nothing, it says so on stderr and falls back to candidates.
+
+**If the package is private** (an internal scope, or an unscoped package from a private registry), do not run the command as written: it would send the package name and version to OSV.dev. Add `--no-osv`, or `--fixed "<safe_range>"` if you know the range, unless the user has agreed to the lookup.
 
 Pass `--fixed "<safe_range>"` when the user's advisory gives a range that OSV does not have or that differs from it; this skips the OSV lookup. Pass `--no-osv` to skip the lookup without supplying a range.
 
